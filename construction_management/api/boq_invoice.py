@@ -141,16 +141,117 @@ def _cap_field(cap, fieldname: str):
 	return getattr(cap, fieldname, None)
 
 
-def invoice_row_exceeds_so_cap(row, *, tolerance: float = 1.001) -> bool:
-	"""True when a revenue row bills above its linked Sales Order Item."""
-	cap = _so_line_billing_cap(row.get("so_detail"))
+def _draft_si_usage_on_so_detail(
+	doc, so_detail: str, *, exclude_row_name: str | None = None
+) -> tuple[float, float]:
+	"""Qty/amount already on this draft invoice for the same Sales Order Item line."""
+	qty = amount = 0.0
+	for row in doc.get("items") or []:
+		if row.get("so_detail") != so_detail:
+			continue
+		if exclude_row_name and row.get("name") == exclude_row_name:
+			continue
+		if flt(row.qty) < 0:
+			continue
+		qty += flt(row.qty)
+		amount += flt(row.amount)
+	return qty, amount
+
+
+def _so_line_pending_billing_cap(
+	so_detail: str,
+	*,
+	doc=None,
+	exclude_row_name: str | None = None,
+) -> dict | None:
+	"""Remaining billable qty/amount on a Sales Order Item (matches combined SO invoice creation)."""
+	if not so_detail or not frappe.db.exists("Sales Order Item", so_detail):
+		return None
+
+	so_item = frappe.get_doc("Sales Order Item", so_detail)
+	so_doc = frappe.get_cached_doc("Sales Order", so_item.parent)
+	pending_qty = _get_so_item_pending_qty(so_item, so_doc)
+	pending_amount = _get_so_item_pending_amount(so_item)
+
+	if doc:
+		other_qty, other_amt = _draft_si_usage_on_so_detail(
+			doc, so_detail, exclude_row_name=exclude_row_name
+		)
+		pending_qty -= other_qty
+		pending_amount -= other_amt
+
+	return {
+		"pending_qty": max(0.0, flt(pending_qty)),
+		"pending_amount": max(0.0, flt(pending_amount)),
+		"so_qty": flt(so_item.qty),
+		"so_amount": flt(so_item.amount),
+		"rate": flt(so_item.rate),
+		"sales_order": so_item.parent,
+	}
+
+
+def invoice_row_so_cap_excess(row, doc=None, *, tolerance: float = 1.001) -> dict | None:
+	"""Return details when a row bills above remaining pending on its Sales Order Item."""
+	if flt(row.qty) < 0:
+		return None
+	so_detail = row.get("so_detail")
+	if not so_detail:
+		return None
+
+	cap = _so_line_pending_billing_cap(
+		so_detail, doc=doc, exclude_row_name=row.get("name")
+	)
 	if not cap:
-		return False
-	cap_qty = _cap_field(cap, "qty")
-	cap_amount = _cap_field(cap, "amount")
-	return (
-		flt(row.qty) > flt(cap_qty) * tolerance
-		or flt(row.amount) > flt(cap_amount) * tolerance
+		return None
+
+	row_qty = flt(row.qty)
+	row_amount = flt(row.amount)
+	qty_exceed = row_qty > flt(cap["pending_qty"]) * tolerance + 1e-9
+	amount_exceed = row_amount > flt(cap["pending_amount"]) * tolerance + 1e-9
+	if not qty_exceed and not amount_exceed:
+		return None
+
+	return {
+		"row_qty": row_qty,
+		"row_amount": row_amount,
+		"qty_exceed": qty_exceed,
+		"amount_exceed": amount_exceed,
+		**cap,
+	}
+
+
+def invoice_row_exceeds_so_cap(row, doc=None, *, tolerance: float = 1.001) -> bool:
+	"""True when a revenue row bills above remaining pending on its Sales Order Item."""
+	return invoice_row_so_cap_excess(row, doc, tolerance=tolerance) is not None
+
+
+def format_invoice_row_so_cap_error(row, excess: dict) -> str:
+	parts = []
+	if excess.get("qty_exceed"):
+		parts.append(
+			_("qty {0} > remaining {1}").format(
+				frappe.bold(excess["row_qty"]),
+				frappe.bold(excess["pending_qty"]),
+			)
+		)
+	if excess.get("amount_exceed"):
+		parts.append(
+			_("amount {0} > remaining {1}").format(
+				frappe.bold(excess["row_amount"]),
+				frappe.bold(excess["pending_amount"]),
+			)
+		)
+	detail = ", ".join(parts)
+	return _(
+		"Line {0}: {1} on Sales Order {2} (BOQ {3}; order line qty {4}, amount {5}). "
+		"Match remaining SO qty/amount or bill from combined SO billing."
+	).format(
+		row.idx,
+		detail,
+		row.sales_order,
+		row.boq_item,
+		excess.get("so_qty"),
+		excess.get("so_amount"),
 	)
 
 
@@ -217,6 +318,8 @@ def get_project_boq_service_details(
 			_open_sales_order_line(item.name, item.linked_item, item.unit or "Nos", sales_order) or {}
 		)
 
+	from construction_management.api.boq_invoice_credit import allow_negative_boq_invoice_qty
+
 	return {
 		"sales_order": so_line.get("sales_order"),
 		"so_detail": so_line.get("so_detail"),
@@ -229,7 +332,11 @@ def get_project_boq_service_details(
 		"total_qty": total_qty,
 		"billed_qty": billed_qty,
 		"balance_qty": max(0.0, total_qty - billed_qty),
+		"creditable_qty": billed_qty,
 		"allow_overbilling": allow_overbilling,
+		"allow_negative_boq_invoice_qty": allow_negative_boq_invoice_qty(
+			frappe.db.get_value("Project", project, "company")
+		),
 		"boq_locked": boq_locked,
 		"project_boq": item.project_boq,
 		"has_open_sales_order": bool(open_orders),
@@ -2060,13 +2167,16 @@ def recalculate_sales_invoice_boq_deductions(sales_invoice: str) -> dict:
 	items_for_deductions = []
 	advance_base_items = []
 	has_boq_revenue = False
+	deduction_details = {}
 	source_advance_ratios = get_source_advance_deduction_ratios(doc.items, variance_item)
+
+	from construction_management.api.boq_invoice_credit import row_is_boq_credit_line
 
 	for row in doc.items:
 		if row.item_code in excluded_for_base:
 			continue
 		amt = flt(row.amount)
-		if amt <= 0:
+		if not amt:
 			continue
 
 		items_for_deductions.append(
@@ -2081,6 +2191,7 @@ def recalculate_sales_invoice_boq_deductions(sales_invoice: str) -> dict:
 			continue
 
 		has_boq_revenue = True
+		is_credit_line = row_is_boq_credit_line(doc, row)
 		boq_desc = row.description
 		bill_no = row.bill_no
 		if not boq_desc or not bill_no:
@@ -2091,7 +2202,7 @@ def recalculate_sales_invoice_boq_deductions(sales_invoice: str) -> dict:
 				boq_desc = boq_desc or bi.description
 				bill_no = bill_no or bi.parent_bill
 
-		if not boq_item_skips_advance(row.boq_item):
+		if not is_credit_line and not boq_item_skips_advance(row.boq_item):
 			advance_base_items.append(
 				{
 					"sales_order": row.get("sales_order"),
@@ -2112,27 +2223,31 @@ def recalculate_sales_invoice_boq_deductions(sales_invoice: str) -> dict:
 		):
 			# Initial amount; if Retention After Discount is on, adjusted after the loop.
 			retention_amount = flt(amt * flt(project_doc.retention_percentage) / 100, 2)
-			if retention_amount > 0:
-				retention_item_code = get_or_create_retention_item()
-				doc.append(
-					"items",
-					{
-						"item_code": retention_item_code,
-						"item_name": "Retention Deduction",
-						"description": _("Retention deduction ({0}%) for: {1}").format(
-							project_doc.retention_percentage, boq_desc or row.item_code
-						),
-						"qty": 1,
-						"rate": -retention_amount,
-						"amount": -retention_amount,
-						"uom": row.uom or "Nos",
-						"project": doc.project,
-						"boq_item": row.boq_item,
-						"bill_no": bill_no,
-						"income_account": row.get("income_account"),
-						"cost_center": row.get("cost_center") or doc.cost_center,
-					},
-				)
+			if is_credit_line:
+				if abs(retention_amount) < 1e-9:
+					continue
+			elif retention_amount <= 0:
+				continue
+			retention_item_code = get_or_create_retention_item()
+			doc.append(
+				"items",
+				{
+					"item_code": retention_item_code,
+					"item_name": "Retention Deduction",
+					"description": _("Retention deduction ({0}%) for: {1}").format(
+						project_doc.retention_percentage, boq_desc or row.item_code
+					),
+					"qty": 1,
+					"rate": -retention_amount,
+					"amount": -retention_amount,
+					"uom": row.uom or "Nos",
+					"project": doc.project,
+					"boq_item": row.boq_item,
+					"bill_no": bill_no,
+					"income_account": row.get("income_account"),
+					"cost_center": row.get("cost_center") or doc.cost_center,
+				},
+			)
 
 	# Recompute per-BOQ retention after discount once all revenue lines are known.
 	if (
@@ -2146,7 +2261,7 @@ def recalculate_sales_invoice_boq_deductions(sales_invoice: str) -> dict:
 				row.item_code not in deduction_item_codes
 				and (not variance_item or row.item_code != variance_item)
 				and row.get("boq_item")
-				and flt(row.amount) > 0
+				and flt(row.amount)
 			):
 				boq_amounts[row.boq_item] = flt(boq_amounts.get(row.boq_item)) + flt(row.amount)
 		retention_pct = flt(project_doc.retention_percentage)
@@ -2174,7 +2289,7 @@ def recalculate_sales_invoice_boq_deductions(sales_invoice: str) -> dict:
 			after_discount=cint(doc.get("custom_retention_after_discount")),
 			advance_after_discount=advance_after_discount,
 			discount_amount=header_discount,
-		)
+		) or deduction_details
 		advance_pct = flt(deduction_details.get("advance_percentage", 0))
 		available_advance = flt(deduction_details.get("available_advance", 0))
 
@@ -2298,6 +2413,9 @@ def recalculate_sales_invoice_boq_deductions(sales_invoice: str) -> dict:
 				skip_advance=skip_advance,
 				skip_retention=skip_retention,
 			)
+
+	if cint(deduction_details.get("enable_progressive_boq")) and has_boq_revenue:
+		doc.apply_automatic_deductions()
 
 	doc.flags.ignore_deduction_recalc = True
 	doc.run_method("calculate_taxes_and_totals")
@@ -4105,19 +4223,32 @@ def _get_so_item_pending_amount(so_item) -> float:
 	return flt(flt(so_item.amount) - flt(so_item.billed_amt))
 
 
+def get_billed_qty_on_so_detail(
+	so_detail: str, *, exclude_parent: str | None = None
+) -> float:
+	"""Net qty billed on submitted Sales Invoices for this Sales Order Item (incl. returns)."""
+	conditions = ["si.docstatus = 1", "sii.so_detail = %s"]
+	params: list = [so_detail]
+	if exclude_parent:
+		conditions.append("si.name != %s")
+		params.append(exclude_parent)
+	result = frappe.db.sql(
+		f"""
+		SELECT COALESCE(SUM(sii.qty), 0)
+		FROM `tabSales Invoice Item` sii
+		INNER JOIN `tabSales Invoice` si ON si.name = sii.parent
+		WHERE {" AND ".join(conditions)}
+		""",
+		tuple(params),
+	)
+	return flt(result[0][0]) if result else 0.0
+
+
 def _get_so_item_pending_qty(so_item, so_doc) -> float:
 	if so_doc.get("has_unit_price_items") and flt(so_item.qty) == 0:
 		return flt(so_item.qty)
 	if flt(so_item.qty) and flt(so_item.billed_amt):
-		billed_qty = frappe.db.sql(
-			"""
-			SELECT COALESCE(SUM(qty), 0)
-			FROM `tabSales Invoice Item` sii
-			INNER JOIN `tabSales Invoice` si ON si.name = sii.parent
-			WHERE si.docstatus = 1 AND sii.so_detail = %s
-			""",
-			so_item.name,
-		)[0][0] or 0
+		billed_qty = get_billed_qty_on_so_detail(so_item.name)
 		return flt(so_item.qty) - flt(billed_qty)
 	return flt(so_item.qty) - flt(so_item.returned_qty)
 
@@ -4500,12 +4631,10 @@ def validate_combined_source_sales_orders(doc) -> None:
 			continue
 		if not row.get("so_detail") or not row.get("sales_order"):
 			continue
-		if invoice_row_exceeds_so_cap(row):
+		excess = invoice_row_so_cap_excess(row, doc)
+		if excess:
 			frappe.throw(
-				_(
-					"Line {0} bills more than Sales Order {1} allows for BOQ {2}. "
-					"Use one invoice row per source Sales Order (Combined SO billing)."
-				).format(row.idx, row.sales_order, row.boq_item),
+				format_invoice_row_so_cap_error(row, excess),
 				title=_("Aggregated combined invoice line"),
 			)
 

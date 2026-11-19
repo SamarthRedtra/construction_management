@@ -145,7 +145,7 @@ def _plan_splits(si, sources: list[str]) -> list[dict]:
 	for boq_item, rows in revenue_by_boq.items():
 		needs_split = bool(missing_sources)
 		for row in rows:
-			if _row_over_billed(row):
+			if _row_over_billed(row, si):
 				needs_split = True
 				break
 		if not needs_split:
@@ -418,10 +418,10 @@ def _stamp_so_ledger_for_work_line(si, row) -> None:
 	recalculate_ledger_for_item(row.boq_item)
 
 
-def _row_over_billed(row) -> bool:
+def _row_over_billed(row, doc=None) -> bool:
 	from construction_management.api.boq_invoice import invoice_row_exceeds_so_cap
 
-	return invoice_row_exceeds_so_cap(row)
+	return invoice_row_exceeds_so_cap(row, doc)
 
 
 def _print_report(report: list[dict]) -> None:

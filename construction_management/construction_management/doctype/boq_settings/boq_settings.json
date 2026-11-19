@@ -19,6 +19,7 @@
   "retention_settings_section",
   "default_retention_percentage",
   "retention_account",
+  "allow_negative_boq_invoice_qty",
   "column_break_12",
   "varience_account_debit",
   "varience_item",
@@ -134,6 +135,13 @@
    "fieldtype": "Link",
    "label": "Retention Account Debit",
    "options": "Account"
+  },
+  {
+   "default": "0",
+   "description": "Allow negative qty on non-return Sales Invoice rows that reference a BOQ service (non-stock items only). Sales Returns always allow negative BOQ qty.",
+   "fieldname": "allow_negative_boq_invoice_qty",
+   "fieldtype": "Check",
+   "label": "Allow Negative BOQ Invoice Qty"
   },
   {
    "fieldname": "column_break_12",

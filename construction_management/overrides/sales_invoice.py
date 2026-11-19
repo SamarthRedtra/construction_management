@@ -331,6 +331,32 @@ class SalesInvoiceOverride(SalesInvoice):
 
 		redtra_calculate_commission(self)
 
+	def is_negative_grand_total_allowed(self) -> bool:
+		if self.get("is_return"):
+			return True
+		if self.doctype != "Sales Invoice":
+			return super().is_negative_grand_total_allowed()
+		from construction_management.api.boq_invoice_credit import (
+			allow_negative_boq_invoice_qty,
+			row_is_boq_credit_line,
+		)
+
+		if allow_negative_boq_invoice_qty(self.company) and any(
+			row_is_boq_credit_line(self, row) for row in self.get("items") or []
+		):
+			return True
+		return super().is_negative_grand_total_allowed()
+
+	def _should_apply_boq_deductions_on_validate(self) -> bool:
+		return bool(
+			self.project
+			and not self.custom_is_advanced
+			and not self.get("custom_is_advance_release")
+			and (self.is_bill_invoice() or self.has_additional_service_deduction_items())
+			and self.docstatus == 0
+			and not self.flags.get("ignore_deduction_recalc")
+		)
+
 	def validate(self):
 		from construction_management.api.boq_invoice import (
 			apply_boq_service_rates,
@@ -348,26 +374,36 @@ class SalesInvoiceOverride(SalesInvoice):
 		self._normalize_deduction_uoms()
 		# Before ERPNext fills missing rates from Item Price.
 		apply_boq_service_rates(self)
+		if self._should_apply_boq_deductions_on_validate():
+			# Retention/advance must follow signed BOQ amounts before ERPNext checks grand_total >= 0.
+			self.apply_automatic_deductions()
+			self.calculate_taxes_and_totals()
 		super().validate()
 		# After pricing rules so a shared Item Price cannot stick.
 		apply_boq_service_rates(self)
 		self.calculate_taxes_and_totals()
 		sync_combined_source_sales_orders_from_items(self)
 		validate_combined_source_sales_orders(self)
+		from construction_management.api.boq_invoice_credit import validate_negative_boq_qty
+
+		validate_negative_boq_qty(self)
 		if self.get("custom_is_advance_release"):
 			self.allocate_advances_automatically = 0
 			self.set("taxes", [])
 			self.taxes_and_charges = None
 			self.calculate_taxes_and_totals()
-		if (
-			self.project
-			and not self.custom_is_advanced
-			and not self.get("custom_is_advance_release")
-			and (self.is_bill_invoice() or self.has_additional_service_deduction_items())
-			and self.docstatus == 0
-			and not self.flags.get("ignore_deduction_recalc")
-		):
+		if self._should_apply_boq_deductions_on_validate():
 			self.apply_automatic_deductions()
+			self.calculate_taxes_and_totals()
+
+	def validate_qty(self):
+		if self.doctype == "Sales Invoice":
+			from construction_management.overrides.sales_invoice_qty import (
+				validate_sales_invoice_qty,
+			)
+
+			return validate_sales_invoice_qty(self)
+		return super().validate_qty()
 
 	def make_item_gl_entries(self, gl_entries):
 		"""Mirror ERPNext income posting but set voucher_detail_no so merged GL stays one row per item row.
@@ -500,7 +536,7 @@ class SalesInvoiceOverride(SalesInvoice):
 		}
 		item_specific_deductions = {} # {boq_item_id: {"retention": 0, "advance": 0, "variance": 0}}
 		
-		total_boq_amount = 0
+		total_boq_amount = 0.0
 
 		for item in self.items:
 			# These rows reduce an extra service only. They must not be allocated back
@@ -544,9 +580,9 @@ class SalesInvoiceOverride(SalesInvoice):
 			# Specific deductions
 			spec = item_specific_deductions.get(boq_id, {"retention": 0, "advance": 0, "variance": 0})
 			
-			# Pro-rated global deductions
+			# Pro-rated global deductions (signed amounts for credits)
 			allocated = {"retention": 0, "advance": 0, "variance": 0}
-			if total_boq_amount > 0:
+			if abs(total_boq_amount) > 0:
 				share = gross_amount / total_boq_amount
 				allocated["retention"] = global_deductions["retention"] * share
 				allocated["advance"] = global_deductions["advance"] * share
@@ -561,9 +597,9 @@ class SalesInvoiceOverride(SalesInvoice):
 			# Note: Retention, Advance, and Variance are captured as negative values from line items.
 			base_amount = gross_amount + item_retention + item_advance + item_variance
 			
-			# Apply additional discount evenly across BOQ items
+			# Apply additional discount evenly across BOQ items (signed)
 			if self.apply_discount_on == "Net Total" and discount_share > 0:
-				base_amount = max(0, base_amount - discount_share)
+				base_amount = base_amount - discount_share
 
 			# Get tax rate and calculate tax on the adjusted base amount
 			item_tax = base_amount * tax_rate
@@ -572,7 +608,7 @@ class SalesInvoiceOverride(SalesInvoice):
 			net_amount = base_amount + item_tax
 
 			if self.apply_discount_on == "Grand Total" and discount_share > 0:
-				net_amount = max(0, net_amount - discount_share)
+				net_amount = net_amount - discount_share
 			
 			create_boq_ledger_entry(
 				self, 
@@ -638,6 +674,19 @@ class SalesInvoiceOverride(SalesInvoice):
 		if self._is_multi_source_combined() and row.get("boq_item") and row.get("sales_order"):
 			return (row.boq_item, row.sales_order)
 		return row.get("boq_item")
+
+	def _boq_credit_work_keys(self) -> set:
+		from construction_management.api.boq_invoice_credit import row_is_boq_credit_line
+
+		keys = set()
+		for item in self.items:
+			if item.item_code in _DEDUCTION_ITEM_CODES:
+				continue
+			if not item.get("boq_item"):
+				continue
+			if row_is_boq_credit_line(self, item):
+				keys.add(self._deduction_amount_key(item))
+		return keys
 
 	def apply_automatic_deductions(self):
 		"""Automatically apply/recalculate retention and advance deductions if enabled"""
@@ -730,6 +779,8 @@ class SalesInvoiceOverride(SalesInvoice):
 				if item.get("boq_item") and item.item_code not in ("RETENTION-DEDUCTION", "ADVANCE-DEDUCTION"):
 					boq_amounts[self._deduction_amount_key(item)] = flt(item.amount)
 
+			credit_keys = self._boq_credit_work_keys()
+
 			retention_by_boq = (
 				allocate_retention_after_discount(boq_amounts, retention_pct, discount_amount)
 				if after_discount and retention_pct > 0
@@ -748,6 +799,7 @@ class SalesInvoiceOverride(SalesInvoice):
 				key: amt
 				for key, amt in boq_amounts.items()
 				if _boq_from_amount_key(key) not in skip_advance_set
+				and key not in credit_keys
 			}
 			advance_by_boq = (
 				allocate_retention_after_discount(
@@ -784,6 +836,8 @@ class SalesInvoiceOverride(SalesInvoice):
 					item.description = f"Retention deduction ({retention_pct}%)"
 
 				elif item.item_code == "ADVANCE-DEDUCTION":
+					if self._deduction_row_key(item) in credit_keys:
+						continue
 					if item.boq_item in skip_advance_set:
 						continue
 					source_ratio = source_advance_ratios.get(
@@ -836,6 +890,7 @@ class SalesInvoiceOverride(SalesInvoice):
 
 				if (
 					advance_pct > 0
+					and amount_key not in credit_keys
 					and boq_item not in skip_advance_set
 					and not any(
 						item.item_code == "ADVANCE-DEDUCTION"
@@ -854,6 +909,20 @@ class SalesInvoiceOverride(SalesInvoice):
 						f"Advance deduction ({advance_pct}%)",
 						parent,
 					)
+
+			if credit_keys:
+				self.set(
+					"items",
+					[
+						item
+						for item in self.items
+						if not (
+							item.item_code == "ADVANCE-DEDUCTION"
+							and not cint(item.get("custom_service_deduction"))
+							and self._deduction_row_key(item) in credit_keys
+						)
+					],
+				)
 
 			# Cap per-BOQ advance rows to the project advance pool (same as Sales Order).
 			advance_rows = [
@@ -1004,7 +1073,8 @@ class SalesInvoiceOverride(SalesInvoice):
 			item.stock_qty = item.qty * item.conversion_factor
 
 	def _append_boq_deduction_row(self, item_code, amount, description, parent):
-		if amount <= 0:
+		amount = flt(amount)
+		if abs(amount) < 1e-9:
 			return
 		# New rows (no so_detail) use Nos. Mapped SO rows keep SO UOM via _normalize_deduction_uoms.
 		self.append(
@@ -1341,17 +1411,20 @@ class SalesInvoiceOverride(SalesInvoice):
 
 		def _get_unearned_reversal_amount(entry):
 			credit = flt(entry.get("credit"))
-			if credit <= 0:
+			debit = flt(entry.get("debit"))
+			# Standard invoices credit income; returns debit income (same economic sign).
+			rev_base = credit if credit > 0 else debit
+			if rev_base <= 0:
 				return 0
 
 			so_name = _resolve_so_for_entry(entry)
 			if so_name and so_name in so_reversal_budget:
-				return _consume_unearned_budget(so_name, credit)
+				return _consume_unearned_budget(so_name, rev_base)
 
 			# Extra / unlinked Sales lines still take leftover SO unearned on this invoice.
 			for leftover_so, leftover in so_reversal_budget.items():
 				if leftover > 0:
-					return _consume_unearned_budget(leftover_so, credit)
+					return _consume_unearned_budget(leftover_so, rev_base)
 			return 0
 
 		def _apply_unearned_reversal(entry, rev_amt):
@@ -1724,10 +1797,23 @@ def create_boq_ledger_entry(invoice, item, net_amount=None, retention=0, advance
 	Updates existing PC/PI ledger entry if found to maintain single-row-per-cycle.
 	"""
 	from construction_management.api.boq_ledger import create_ledger_entry, recalculate_ledger_for_item
-	
+	from construction_management.api.boq_invoice_credit import (
+		invoice_linked_to_pc_or_pi,
+		ledger_source_for_boq_invoice_row,
+		row_is_boq_credit_line,
+	)
+
 	boq_item = item.boq_item
 	amount_to_book = net_amount if net_amount is not None else flt(item.amount)
-	
+
+	if row_is_boq_credit_line(invoice, item) and invoice_linked_to_pc_or_pi(invoice):
+		frappe.throw(
+			_("Cannot post BOQ credit on invoice {0} linked to Payment Certificate / Proforma.").format(
+				invoice.name
+			),
+			title=_("BOQ Credit Not Allowed"),
+		)
+
 	# Try to find an existing ledger entry to update
 	ledger_entry = None
 	if invoice.custom_payment_certificate:
@@ -1750,6 +1836,13 @@ def create_boq_ledger_entry(invoice, item, net_amount=None, retention=0, advance
 		}, "name")
 		
 	if ledger_entry:
+		if row_is_boq_credit_line(invoice, item):
+			frappe.throw(
+				_("Cannot apply BOQ credit to an existing Payment Certificate / Proforma ledger row for {0}.").format(
+					boq_item
+				),
+				title=_("BOQ Credit Not Allowed"),
+			)
 		# Update existing entry with Tax Invoice details
 		frappe.db.set_value(
 			"BOQ Progress Ledger",
@@ -1786,12 +1879,14 @@ def create_boq_ledger_entry(invoice, item, net_amount=None, retention=0, advance
 	)
 	if existing:
 		return
-	
+
+	ledger_source = ledger_source_for_boq_invoice_row(invoice, item)
+
 	create_ledger_entry(
 		boq_item=boq_item,
 		qty=flt(item.qty),
 		amount=flt(amount_to_book),
-		source="Invoice",
+		source=ledger_source,
 		reference_doctype="Sales Invoice",
 		reference_name=invoice.name,
 		posting_date=invoice.posting_date or today(),

@@ -534,6 +534,72 @@ class TestCombinedSalesInvoiceFromSO(unittest.TestCase):
 				_validate_combined_sales_orders(self.project, ["SO-A", "SO-B"])
 
 
+class TestCombinedSOPendingCap(unittest.TestCase):
+	def test_exceeds_when_qty_above_pending_not_full_so(self):
+		from construction_management.api.boq_invoice import invoice_row_exceeds_so_cap
+
+		row = frappe._dict(
+			qty=50,
+			amount=5000,
+			so_detail="SOD-1",
+		)
+		cap = {
+			"pending_qty": 20,
+			"pending_amount": 2000,
+			"so_qty": 100,
+			"so_amount": 10000,
+			"rate": 100,
+			"sales_order": "SO-1",
+		}
+		with patch(
+			"construction_management.api.boq_invoice._so_line_pending_billing_cap",
+			return_value=cap,
+		):
+			self.assertTrue(invoice_row_exceeds_so_cap(row))
+
+	def test_ok_when_within_pending(self):
+		from construction_management.api.boq_invoice import invoice_row_exceeds_so_cap
+
+		row = frappe._dict(qty=20, amount=2000, so_detail="SOD-1")
+		cap = {
+			"pending_qty": 20,
+			"pending_amount": 2000,
+			"so_qty": 100,
+			"so_amount": 10000,
+			"rate": 100,
+			"sales_order": "SO-1",
+		}
+		with patch(
+			"construction_management.api.boq_invoice._so_line_pending_billing_cap",
+			return_value=cap,
+		):
+			self.assertFalse(invoice_row_exceeds_so_cap(row))
+
+	def test_amount_exceeds_pending_while_qty_within_full_so(self):
+		from construction_management.api.boq_invoice import invoice_row_exceeds_so_cap
+
+		row = frappe._dict(qty=10, amount=2500, so_detail="SOD-1")
+		cap = {
+			"pending_qty": 20,
+			"pending_amount": 2000,
+			"so_qty": 100,
+			"so_amount": 10000,
+			"rate": 100,
+			"sales_order": "SO-1",
+		}
+		with patch(
+			"construction_management.api.boq_invoice._so_line_pending_billing_cap",
+			return_value=cap,
+		):
+			self.assertTrue(invoice_row_exceeds_so_cap(row))
+
+	def test_negative_row_skips_over_cap(self):
+		from construction_management.api.boq_invoice import invoice_row_exceeds_so_cap
+
+		row = frappe._dict(qty=-5, amount=-500, so_detail="SOD-1")
+		self.assertFalse(invoice_row_exceeds_so_cap(row))
+
+
 class TestCombinedSOBoqRateGuard(unittest.TestCase):
 	def test_apply_boq_service_rates_skips_so_linked_rows(self):
 		from construction_management.api.boq_invoice import (
@@ -558,6 +624,14 @@ class TestCombinedSOBoqRateGuard(unittest.TestCase):
 			items=[row],
 		)
 
+		cap = {
+			"pending_qty": 100,
+			"pending_amount": 1000,
+			"so_qty": 100,
+			"so_amount": 1000,
+			"rate": 10,
+			"sales_order": "SO-A",
+		}
 		with patch(
 			"construction_management.api.boq_invoice.frappe.db.get_value",
 			side_effect=lambda doctype, name, *args, **kwargs: (
@@ -568,6 +642,9 @@ class TestCombinedSOBoqRateGuard(unittest.TestCase):
 		), patch(
 			"construction_management.api.boq_invoice._so_has_revenue_boq",
 			return_value=False,
+		), patch(
+			"construction_management.api.boq_invoice._so_line_pending_billing_cap",
+			return_value=cap,
 		):
 			apply_boq_service_rates(doc)
 			self.assertEqual(flt(row.rate), 10)

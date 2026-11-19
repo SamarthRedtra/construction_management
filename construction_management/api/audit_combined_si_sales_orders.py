@@ -11,8 +11,7 @@ from frappe.utils import cint, flt
 
 from construction_management.api.boq_invoice import (
 	SO_DEDUCTION_ITEM_CODES,
-	_so_line_billing_cap,
-	invoice_row_exceeds_so_cap,
+	invoice_row_so_cap_excess,
 )
 from construction_management.api.relink_si_sales_orders import _named_orders
 
@@ -81,9 +80,9 @@ def _analyse_invoice(name: str) -> dict:
 	for row in revenue_rows:
 		if not row.get("sales_order"):
 			continue
-		if not row.get("so_detail") or not invoice_row_exceeds_so_cap(row):
+		excess = invoice_row_so_cap_excess(row, si) if row.get("so_detail") else None
+		if not excess:
 			continue
-		so_line = _so_line_billing_cap(row.so_detail) or {}
 		aggregated.append(
 			{
 				"idx": row.idx,
@@ -91,8 +90,10 @@ def _analyse_invoice(name: str) -> dict:
 				"sales_order": row.sales_order,
 				"qty": row.qty,
 				"amount": row.amount,
-				"so_qty": so_line.get("qty"),
-				"so_amount": so_line.get("amount"),
+				"pending_qty": excess.get("pending_qty"),
+				"pending_amount": excess.get("pending_amount"),
+				"so_qty": excess.get("so_qty"),
+				"so_amount": excess.get("so_amount"),
 			}
 		)
 

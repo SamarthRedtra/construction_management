@@ -169,6 +169,9 @@ frappe.ui.form.on('Sales Invoice', {
 			const add_boq_menu = __('Add BOQ');
 			frm.add_custom_button(__('Add BOQ Service'), () => open_boq_picker(false), add_boq_menu);
 			frm.add_custom_button(__('Add BOQ Service (without SO)'), () => open_boq_picker(true), add_boq_menu);
+			if (cint(frm.doc.is_return)) {
+				frm.add_custom_button(__('Credit BOQ Service'), () => open_boq_service_picker(frm, { directBoq: true, creditMode: true }), add_boq_menu);
+			}
 		}
 
 		const skip_advance = cint(frm.doc.custom_skip_advance_deduction);
@@ -335,10 +338,13 @@ function _ensure_project_for_boq_service(frm) {
 
 function open_boq_service_picker(frm, options = {}) {
 	const directBoq = !!options.directBoq;
+	const creditMode = !!options.creditMode || cint(frm.doc.is_return);
 	const d = new frappe.ui.Dialog({
-		title: directBoq
-			? __('Add BOQ Service (without Sales Order)')
-			: __('Add Project BOQ Service'),
+		title: creditMode
+			? __('Credit BOQ Service')
+			: (directBoq
+				? __('Add BOQ Service (without Sales Order)')
+				: __('Add Project BOQ Service')),
 		fields: [
 			{ fieldname: 'billing_hint', fieldtype: 'HTML' },
 			{
@@ -356,13 +362,14 @@ function open_boq_service_picker(frm, options = {}) {
 			{ fieldname: 'rate', label: __('Rate'), fieldtype: 'Currency' },
 			{ fieldname: 'qty_hint', fieldtype: 'HTML' },
 		],
-		primary_action_label: __('Add Service'),
+		primary_action_label: creditMode ? __('Add Credit Line') : __('Add Service'),
 		primary_action(values) {
 			_add_boq_service_from_dialog(frm, d, values);
 		},
 	});
 
 	d._direct_boq = directBoq;
+	d._credit_mode = creditMode;
 
 	d.set_query('boq_item', () => ({
 		filters: { project: frm.doc.project, linked_item: ['!=', ''] },
@@ -379,7 +386,10 @@ function open_boq_service_picker(frm, options = {}) {
 		_load_boq_service_details(frm, d, boqItem).then(() => {
 			const details = d._boq_service_details;
 			if (!details) return;
-			d.set_value('qty', details.balance_qty > 0 ? details.balance_qty : 1).then(refresh_balance_and_hint);
+			const defaultQty = d._credit_mode
+				? (flt(details.creditable_qty) > 0 ? -1 : -1)
+				: (details.balance_qty > 0 ? details.balance_qty : 1);
+			d.set_value('qty', defaultQty).then(refresh_balance_and_hint);
 		});
 	};
 
@@ -482,6 +492,31 @@ function _refresh_boq_service_dialog_balance(d) {
 	const balance = Math.max(0, total - billed);
 	d.set_value('balance_qty', balance);
 
+	if (d._credit_mode && invoice_qty > 0) {
+		_render_boq_qty_hint(d, {
+			overage: 0,
+			balance: flt(details.creditable_qty),
+			invoice_qty,
+			credit_hint: true,
+		});
+		return;
+	}
+	if (d._credit_mode && invoice_qty < 0) {
+		const credit_qty = Math.abs(invoice_qty);
+		const max_credit = flt(details.creditable_qty);
+		if (credit_qty > max_credit + 1e-6) {
+			_render_boq_qty_hint(d, {
+				overage: credit_qty - max_credit,
+				balance: max_credit,
+				invoice_qty,
+				credit_exceeds: true,
+			});
+		} else {
+			_render_boq_qty_hint(d, { credit_hint: true, info_only: true });
+		}
+		return;
+	}
+
 	const overage = invoice_qty - balance;
 	if (invoice_qty > 0 && overage > 0 && !cint(details.allow_overbilling)) {
 		_render_boq_qty_hint(d, {
@@ -502,6 +537,30 @@ function _render_boq_qty_hint(d, hint) {
 	const $wrap = d.fields_dict.qty_hint.$wrapper;
 	$wrap.empty();
 	if (!hint) {
+		return;
+	}
+	if (hint.credit_hint && hint.info_only) {
+		$wrap.html(`
+			<div class="text-muted small" style="margin:8px 0 0;">
+				${__('Credit reduces billed BOQ progress. Use negative invoice qty (Sales Return requires negative qty on all work lines).')}
+			</div>
+		`);
+		return;
+	}
+	if (hint.credit_exceeds) {
+		$wrap.html(`
+			<div class="alert alert-danger" style="margin:8px 0 0;">
+				${__('Credit qty ({0}) exceeds billed qty ({1}) for this BOQ service.', [Math.abs(hint.invoice_qty), hint.balance])}
+			</div>
+		`);
+		return;
+	}
+	if (hint.credit_hint) {
+		$wrap.html(`
+			<div class="alert alert-warning" style="margin:8px 0 0;">
+				${__('Enter a negative Invoice Qty to credit billed progress (e.g. -1).')}
+			</div>
+		`);
 		return;
 	}
 	if (hint.info_only && hint.boq_locked) {
@@ -550,9 +609,31 @@ function _add_boq_service_from_dialog(frm, d, values) {
 	const invoice_qty = flt(values.qty);
 	const rate = flt(values.rate);
 	const boq_total_qty = flt(values.boq_total_qty);
-	if (invoice_qty <= 0) {
+	const credit_mode = !!d._credit_mode;
+	if (frm.doc.custom_payment_certificate || frm.doc.custom_proforma_invoice) {
+		if (credit_mode || invoice_qty < 0) {
+			frappe.msgprint(__('Negative BOQ qty is not allowed on invoices linked to a Payment Certificate or Proforma.'));
+			return;
+		}
+	}
+	if (!credit_mode && invoice_qty <= 0) {
 		frappe.msgprint(__('Invoice quantity must be greater than zero.'));
 		return;
+	}
+	if (credit_mode && invoice_qty >= 0) {
+		frappe.msgprint(__('Credit requires a negative invoice quantity.'));
+		return;
+	}
+	if (invoice_qty < 0 && !credit_mode && !cint(details.allow_negative_boq_invoice_qty) && !cint(frm.doc.is_return)) {
+		frappe.msgprint(__('Enable Allow Negative BOQ Invoice Qty in BOQ Settings or use a Sales Return.'));
+		return;
+	}
+	if (invoice_qty < 0) {
+		const max_credit = flt(details.creditable_qty || details.billed_qty);
+		if (Math.abs(invoice_qty) > max_credit + 1e-6) {
+			frappe.msgprint(__('Credit qty cannot exceed billed qty ({0}).', [max_credit]));
+			return;
+		}
 	}
 
 	const baseline = d._boq_service_baseline || {};
@@ -941,9 +1022,13 @@ function recalculate_deductions(frm) {
 
 			// Build a map of boq_item -> BOQ item amount (non-deduction items)
 			const boq_amounts = {};
+			const creditBoqKeys = new Set();
 			(frm.doc.items || []).forEach(item => {
 				if (item.boq_item && !_DEDUCTION_ITEMS.includes(item.item_code)) {
 					boq_amounts[item.boq_item] = flt(item.amount);
+					if (flt(item.qty) < 0) {
+						creditBoqKeys.add(item.boq_item);
+					}
 				}
 			});
 			const retentionByBoq = afterDiscount && retention_pct > 0
@@ -951,7 +1036,7 @@ function recalculate_deductions(frm) {
 				: {};
 			const advanceEligibleAmounts = {};
 			Object.keys(boq_amounts).forEach((key) => {
-				if (!skipAdvanceSet.has(key)) {
+				if (!skipAdvanceSet.has(key) && !creditBoqKeys.has(key)) {
 					advanceEligibleAmounts[key] = boq_amounts[key];
 				}
 			});
@@ -981,6 +1066,9 @@ function recalculate_deductions(frm) {
 				}
 
 				if (item.item_code === 'ADVANCE-DEDUCTION' && advance_pct > 0) {
+					if (creditBoqKeys.has(item.boq_item) && !cint(item.custom_service_deduction)) {
+						return;
+					}
 					if (skipAdvanceSet.has(item.boq_item)) {
 						if (flt(item.amount) !== 0) {
 							frappe.model.set_value(item.doctype, item.name, {
@@ -1007,12 +1095,25 @@ function recalculate_deductions(frm) {
 				}
 			});
 
+			const advanceRowsToStrip = (frm.doc.items || []).filter(
+				(item) => item.item_code === 'ADVANCE-DEDUCTION'
+					&& item.boq_item
+					&& creditBoqKeys.has(item.boq_item)
+					&& !cint(item.custom_service_deduction)
+			);
+			if (advanceRowsToStrip.length) {
+				advanceRowsToStrip.forEach((row) => frappe.model.clear_doc(row.doctype, row.name));
+				frm.doc.items = (frm.doc.items || []).filter((row) => !advanceRowsToStrip.includes(row));
+				changed = true;
+			}
+
 			// Cap per-BOQ advance rows to available advance pool (same as Sales Order).
 			const advanceRows = skip_doc_advance ? [] : (frm.doc.items || []).filter(
 				(item) => item.item_code === 'ADVANCE-DEDUCTION'
 					&& item.boq_item
 					&& !cint(item.custom_service_deduction)
 					&& !skipAdvanceSet.has(item.boq_item)
+					&& !creditBoqKeys.has(item.boq_item)
 			);
 			const availableAdvance = skip_doc_advance ? 0 : flt(r.message.available_advance);
 			const desiredAdvances = advanceRows.map((item) => Math.abs(flt(item.amount)));
