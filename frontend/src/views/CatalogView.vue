@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from "vue"
+import { useRoute } from "vue-router"
 import { call, uploadFile } from "@/api"
 import { toast, toastError } from "@/toast"
 import { debounce, session } from "@/utils"
@@ -13,6 +14,7 @@ import PriceHistory from "@/components/PriceHistory.vue"
 
 const PAGE_SIZE = 50
 
+const route = useRoute()
 const ctx = computed(() => session.context)
 const rows = ref([])
 const total = ref(0)
@@ -385,7 +387,11 @@ async function runMrgOpeningStock() {
 watch(search, debounce(() => { clearSelection(); resetToFirstPage() }, 300))
 watch([typeFilter, groupFilter, sourceFilter, stockFilter, maintainStockFilter, sortBy, sortOrder], () => { clearSelection(); resetToFirstPage() })
 watch(page, () => { clearSelection(); load() })
-onMounted(() => { load(); loadFilterOptions() })
+onMounted(() => {
+	if (route.query.q) search.value = String(route.query.q)
+	load()
+	loadFilterOptions()
+})
 </script>
 
 <template>

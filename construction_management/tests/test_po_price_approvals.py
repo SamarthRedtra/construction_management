@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -219,6 +220,35 @@ class TestPOPriceApprovals(UnitTestCase):
 			custom_po_price_history='[{"action":"Approved","changes":[{"index":0,"item_code":"CONS-1","rate":99}]}]')
 		self.assertEqual(approvals.pending_po_only_changes(doc), [])
 		prepare.assert_not_called()
+
+	@patch.object(approvals, "prepare_rates", return_value=[{"index": 0, "item_code": "CONS-1", "rate": 99, "po_only": True}])
+	@patch.object(approvals, "_po_only", side_effect=lambda code, kind: code == "CONS-1")
+	def test_explain_guidance_after_line_reorder(self, _po_only, _prepare):
+		doc = frappe._dict(
+			controlled_procurement=1,
+			custom_lpo_type="Standard",
+			docstatus=0,
+			custom_po_price_status="Needs Correction",
+			items=[
+				frappe._dict(item_code="CONS-0", rate=10, description="Other"),
+				frappe._dict(item_code="CONS-1", rate=99, description="Consumable", custom_price_change_reason="Quote"),
+			],
+			custom_po_price_history=json.dumps(
+				[
+					{
+						"action": "Approved",
+						"by": "ceo@test",
+						"at": "2026-11-16",
+						"changes": [{"index": 0, "item_code": "CONS-1", "rate": 99}],
+					}
+				]
+			),
+		)
+		guidance = approvals.explain_po_price_submit_guidance(doc)
+		self.assertTrue(guidance["blocked"])
+		self.assertEqual(guidance["submit_action"], "send_for_ceo")
+		self.assertEqual(len(guidance["pending_lines"]), 1)
+		self.assertEqual(guidance["pending_lines"][0]["issue"], "line_reordered")
 
 	@patch.object(approvals, "_po_only", return_value=True)
 	@patch.object(approvals, "prepare_rates", return_value=[{"index": 0, "item_code": "CONS-1", "rate": 99, "po_only": True}])

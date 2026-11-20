@@ -108,6 +108,179 @@ def _approved_lines(doc) -> set[tuple]:
 	return {(change.get("index"), change.get("item_code"), flt(change.get("rate"))) for change in approved.get("changes") or []}
 
 
+def _last_approved_price_event(doc) -> dict | None:
+	history = json.loads(doc.get("custom_po_price_history") or "[]")
+	return next((entry for entry in reversed(history) if entry.get("action") == "Approved"), None)
+
+
+def explain_po_price_submit_guidance(doc) -> dict:
+	"""Human-readable blockers for draft controlled PO submit (Procurement UI)."""
+	from construction_management.api.lpo_workflow import lpo_type
+
+	status = doc.get("custom_po_price_status") or ""
+	base = {
+		"blocked": False,
+		"submit_action": "submit",
+		"title": "",
+		"message": "",
+		"price_status": status,
+		"pending_lines": [],
+		"last_approved_at": "",
+		"last_approved_by": "",
+	}
+	if not cint(doc.get("controlled_procurement")) or cint(doc.docstatus) != 0:
+		return base
+
+	kind = lpo_type(doc)
+	if kind == "Manual":
+		approval = doc.get("custom_lpo_approval_status") or "Draft"
+		if approval in {"Pending Accounts", "Pending CEO"}:
+			return {
+				**base,
+				"blocked": True,
+				"submit_action": "wait_manual_lpo",
+				"title": "Manual LPO approval in progress",
+				"message": _(
+					"This Manual LPO must complete Accounts and CEO approval on this page before it can be submitted."
+				),
+			}
+		if approval != "Approved":
+			return {
+				**base,
+				"blocked": True,
+				"submit_action": "request_manual_lpo",
+				"title": "Manual LPO approval required",
+				"message": _(
+					"Use Request approval on this page. Accounts and CEO must approve before this order is submitted."
+				),
+			}
+		if status in {"Pending Accounts", "Pending CEO"}:
+			return {
+				**base,
+				"blocked": True,
+				"submit_action": "wait_approval",
+				"title": "Buying-rate approval in progress",
+				"message": _(
+					"CEO price approval is still open for this Manual LPO. Complete it before submission."
+				),
+				"price_status": status,
+			}
+
+	if status in {"Pending Accounts", "Pending CEO"}:
+		return {
+			**base,
+			"blocked": True,
+			"submit_action": "wait_approval",
+			"title": _("CEO price approval in progress"),
+			"message": _(
+				"This order is waiting for CEO approval of the buying rates. "
+				"It submits automatically once approved. Track it under Catalog → Price requests."
+			),
+			"price_status": status,
+		}
+
+	if kind not in PO_ONLY_LPO_TYPES:
+		if status == "Needs Correction":
+			return {
+				**base,
+				"blocked": True,
+				"submit_action": "edit_and_save",
+				"title": _("Price approval needs correction"),
+				"message": _(
+					"The last price proposal was marked Needs Correction. Edit the order in Procurement, save, and submit again."
+				),
+				"price_status": status,
+			}
+		return base
+
+	approved_event = _last_approved_price_event(doc)
+	approved_changes = list(approved_event.get("changes") or []) if approved_event else []
+	approved_keys = _approved_lines(doc)
+	pending_lines = []
+	for index, item in enumerate(doc.get("items") or []):
+		if not _po_only(item.item_code, kind):
+			continue
+		if (index, item.item_code, flt(item.rate)) in approved_keys:
+			continue
+		item_approved_rates = [
+			flt(change.get("rate"))
+			for change in approved_changes
+			if change.get("item_code") == item.item_code
+		]
+		if item_approved_rates and flt(item.rate) in item_approved_rates:
+			detail = _(
+				"This rate was CEO-approved earlier, but the line order changed (for example a new line was added above). "
+				"Submit again from Procurement to send it for CEO approval."
+			)
+			issue = "line_reordered"
+		elif item_approved_rates:
+			detail = _("Last CEO-approved rate for this item was {0}; current rate is {1}.").format(
+				item_approved_rates[-1], flt(item.rate)
+			)
+			issue = "rate_changed"
+		else:
+			detail = _(
+				"Consumable/Service rate on this PO needs CEO approval. The catalog buying price stays unchanged (PO-only)."
+			)
+			issue = "new_or_unapproved"
+		pending_lines.append(
+			{
+				"line_no": index + 1,
+				"item_code": item.item_code,
+				"description": (item.description or item.item_name or item.item_code or "")[:200],
+				"rate": flt(item.rate),
+				"issue": issue,
+				"detail": detail,
+				"needs_price_change_reason": not (item.get("custom_price_change_reason") or "").strip(),
+			}
+		)
+
+	if not pending_lines:
+		return base
+
+	needs_reason = any(row.get("needs_price_change_reason") for row in pending_lines)
+	ready_to_stage = False
+	if not needs_reason:
+		try:
+			ready_to_stage = bool(pending_po_only_changes(doc))
+		except (frappe.ValidationError, IndexError, KeyError):
+			ready_to_stage = False
+
+	if needs_reason:
+		submit_action = "add_reasons"
+		title = _("Price change reasons required")
+		message = _(
+			"Each line below needs a price change reason. Open Edit draft, add the reason on the rate field, save, then click Submit here (not ERPNext Desk)."
+		)
+	elif ready_to_stage:
+		submit_action = "send_for_ceo"
+		title = _("CEO approval required before submit")
+		message = _(
+			"Click Submit on this Procurement page to send the highlighted rates to the CEO (Catalog → Price requests). "
+			"The purchase order submits automatically after CEO approval."
+		)
+	else:
+		submit_action = "fix_rates"
+		title = _("Buying rates need attention")
+		message = _(
+			"Update the highlighted lines so each rate matches the supplier catalog or includes a valid change reason, then save and submit from Procurement."
+		)
+
+	if status == "Needs Correction":
+		message = _("The previous price decision is no longer valid. {0}").format(message)
+
+	return {
+		"blocked": True,
+		"submit_action": submit_action,
+		"title": title,
+		"message": message,
+		"price_status": status,
+		"pending_lines": pending_lines,
+		"last_approved_at": (approved_event or {}).get("at") or "",
+		"last_approved_by": (approved_event or {}).get("by") or "",
+	}
+
+
 def pending_po_only_changes(doc) -> list[dict]:
 	"""Consumable/Service lines whose rate differs from the catalog and has not been approved yet."""
 	from construction_management.api.lpo_workflow import lpo_type

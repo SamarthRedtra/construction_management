@@ -841,8 +841,11 @@ def get_controlled_document(doctype: str, name: str) -> dict:
 	if doctype == "Purchase Order":
 		result["supplier_email"] = frappe.db.get_value("Supplier", doc.supplier, "email_id") or ""
 		from construction_management.api.lpo_workflow import lpo_type
+		from construction_management.api.po_price_approvals import explain_po_price_submit_guidance
+
 		result["custom_lpo_type"] = lpo_type(doc)
 		result["approval_history"] = json.loads(doc.get("custom_lpo_approval_history") or "[]")
+		result["po_price_submit_guidance"] = explain_po_price_submit_guidance(doc)
 	if doctype in {"Purchase Order", "Purchase Receipt"}:
 		result["can_delete"] = _can_delete_controlled_document(doc)
 	if doctype in {"Purchase Order", "Purchase Receipt", "Purchase Invoice", "Stock Entry"}:

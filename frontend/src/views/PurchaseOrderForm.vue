@@ -23,6 +23,33 @@ const form = reactive({ company: session.context.default_company || "", supplier
 const saving = ref(false)
 const createdOrderName = ref("")
 const priceApprovalStatus = ref("")
+const submitGuidance = ref(null)
+
+function scrollToPoLine(lineNo) {
+	const el = document.getElementById(`po-line-${lineNo}`)
+	if (!el) return
+	el.scrollIntoView({ behavior: "smooth", block: "center" })
+	el.classList.add("cp-line-highlight")
+	window.setTimeout(() => el.classList.remove("cp-line-highlight"), 2500)
+}
+
+function catalogItemTo(itemCode) {
+	return { path: "/catalog", query: itemCode ? { q: itemCode } : {} }
+}
+
+function poPriceRequestTo() {
+	return { path: "/catalog/prices", query: { request: props.name } }
+}
+
+function onGuidanceLineClick(lineNo, event) {
+	if (!editing.value) return
+	event.preventDefault()
+	scrollToPoLine(lineNo)
+}
+
+function poItemRowCount(row) {
+	return 2 + (row.use_override ? 1 : 0)
+}
 const hydrating = ref(false)
 const total = computed(() => form.items.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.rate) || 0), 0))
 const { templates: taxTemplates, totals, loading: taxLoading, lineTax } = useTaxes("Purchase Order", form)
@@ -365,11 +392,14 @@ onMounted(async () => {
 			})),
 		})
 		priceApprovalStatus.value = doc.custom_po_price_status || ""
+		submitGuidance.value = doc.po_price_submit_guidance || null
 		if (!form.items.length) addRow()
 		await nextTick()
 		if (termsEditor.value) termsEditor.value.innerHTML = doc.terms || ""
 		hydrating.value = false
 		await loadContacts(doc.contact_person)
+		const line = Number(route.query.line)
+		if (line > 0) await nextTick(() => scrollToPoLine(line))
 	} catch (error) {
 		hydrating.value = false
 		toastError(error)
@@ -383,9 +413,39 @@ onMounted(async () => {
 			<template #actions>
 				<RouterLink :to="editing ? `/purchase-orders/${name}` : '/purchase-orders'" class="cp-btn">Cancel</RouterLink>
 				<button type="submit" class="cp-btn primary" :disabled="saving">{{ saving ? "Saving…" : editing ? "Save changes" : "Create order" }}</button>
-				<button v-if="editing && form.lpo_type !== 'Manual' && !['Pending Accounts', 'Pending CEO'].includes(priceApprovalStatus)" type="button" class="cp-btn brand" :disabled="saving" @click="submitSavedOrder">Submit</button>
+				<button v-if="editing && form.lpo_type !== 'Manual' && !['Pending Accounts', 'Pending CEO'].includes(priceApprovalStatus) && submitGuidance?.submit_action !== 'add_reasons'" type="button" class="cp-btn brand" :disabled="saving" :title="submitGuidance?.message || ''" @click="submitSavedOrder">{{ submitGuidance?.submit_action === 'send_for_ceo' ? 'Submit for CEO approval' : 'Submit' }}</button>
 			</template>
 		</PageHeader>
+
+		<div v-if="editing && submitGuidance?.blocked && submitGuidance.title" class="cp-banner cp-warn" role="status">
+			<strong>{{ submitGuidance.title }}</strong>
+			<p style="margin: 8px 0 0">{{ submitGuidance.message }}</p>
+			<table v-if="submitGuidance.pending_lines?.length" class="cp-table compact" style="margin-top: 12px">
+				<thead><tr><th>Line</th><th>Item</th><th class="num">Rate</th><th>Why</th></tr></thead>
+				<tbody>
+					<tr v-for="row in submitGuidance.pending_lines" :key="`${row.line_no}-${row.item_code}`">
+						<td>
+							<a href="#" class="cp-link" @click="onGuidanceLineClick(row.line_no, $event)">Line {{ row.line_no }}</a>
+						</td>
+						<td>
+							<RouterLink :to="catalogItemTo(row.item_code)" class="cp-strong cp-link">{{ row.item_code }}</RouterLink>
+						</td>
+						<td class="num">{{ row.rate }}</td>
+						<td>
+							{{ row.detail }}
+							<span v-if="row.needs_price_change_reason" class="cp-pill warning" style="margin-top: 4px">Reason required</span>
+							<div v-if="row.needs_price_change_reason" style="margin-top: 6px">
+								<a href="#" class="cp-link sm" @click="onGuidanceLineClick(row.line_no, $event)">Jump to rate field</a>
+							</div>
+						</td>
+					</tr>
+				</tbody>
+			</table>
+			<div class="cp-guidance-links" style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 12px 16px">
+				<RouterLink :to="poPriceRequestTo()" class="cp-link">Price request for this PO</RouterLink>
+				<RouterLink to="/catalog/prices" class="cp-link">All price requests</RouterLink>
+			</div>
+		</div>
 
 		<section class="cp-section">
 			<h2 class="cp-section-title">Order</h2>
@@ -453,11 +513,12 @@ onMounted(async () => {
 				<button type="button" class="cp-link" @click="addRow">+ Add item</button>
 			</div>
 			<div class="cp-card">
-				<table class="cp-table cp-edit-table">
-					<thead><tr><th style="width: 30%">Description</th><th style="width: 18%">Supplier</th><th class="num" style="width: 100px">Qty</th><th style="width: 60px">UOM</th><th class="num" style="width: 120px">Rate</th><th style="width: 104px">VAT</th><th class="num" style="width: 140px">Amount</th><th style="width: 40px" /></tr></thead>
-					<tbody>
-						<template v-for="(row, index) in form.items" :key="index">
-							<tr>
+				<table class="cp-table cp-edit-table cp-po-lines">
+					<thead><tr><th class="cp-line-no" title="Line number">#</th><th style="width: 30%">Description</th><th style="width: 18%">Supplier</th><th class="num" style="width: 100px">Qty</th><th style="width: 60px">UOM</th><th class="num" style="width: 120px">Rate</th><th style="width: 104px">VAT</th><th class="num" style="width: 140px">Amount</th><th style="width: 40px" /></tr></thead>
+					<template v-for="(row, index) in form.items" :key="index">
+						<tbody class="cp-po-item-group">
+							<tr :id="`po-line-${index + 1}`">
+								<td class="cp-line-no" :title="`Line ${index + 1}`" :rowspan="poItemRowCount(row)">{{ index + 1 }}</td>
 								<td>
 									<ItemPicker v-model="row.item_code" :display-name="row.item_name" :supplier="form.lpo_type === 'Manual' ? '' : form.supplier" :disabled="form.lpo_type === 'Manual' && !form.supplier" :hide-code="true" :unique-items="true" @selected="selectItem(row, $event)" @cleared="clearItem(row)" />
 									<small v-if="row.item_code" class="cp-muted">{{ [row.item_code, row.controlled_item_type].filter(Boolean).join(" · ") }}</small>
@@ -478,11 +539,15 @@ onMounted(async () => {
 							<tr v-if="row.use_override" class="cp-subrow">
 								<td colspan="8"><AllocationFields :boq-optional="session.context.boq_allocation_mode === 'project_only'" :model-value="row" @update:model-value="Object.assign(row, $event)" /></td>
 							</tr>
-							<tr class="cp-subrow"><td colspan="8"><label class="cp-field"><span>Line description</span><input v-model="row.notes" class="cp-input" placeholder="Optional description for this purchase-order line" /></label></td></tr>
-						</template>
-					</tbody>
-					<tfoot><tr><td colspan="6" class="num">Net total</td><td class="num"><strong>{{ formatCurrency(total) }}</strong></td><td /></tr></tfoot>
+							<tr class="cp-subrow cp-po-item-end"><td colspan="8"><label class="cp-field"><span>Line description</span><input v-model="row.notes" class="cp-input" placeholder="Optional description for this purchase-order line" /></label></td></tr>
+						</tbody>
+						<tbody v-if="index < form.items.length - 1" class="cp-po-item-spacer" aria-hidden="true"><tr><td colspan="9" /></tr></tbody>
+					</template>
+					<tfoot><tr><td colspan="7" class="num">Net total</td><td class="num"><strong>{{ formatCurrency(total) }}</strong></td><td /></tr></tfoot>
 				</table>
+				<div class="cp-table-footer-actions">
+					<button type="button" class="cp-link" @click="addRow">+ Add item</button>
+				</div>
 			</div>
 			<p class="cp-hint">Choose a supplier first to see its items, or choose an item first to find its linked suppliers. Only approved catalog items can be ordered.</p>
 			<TaxSection v-model="form.taxes_and_charges" :templates="taxTemplates" :totals="totals" :loading="taxLoading" :subtotal="total" :discount-percentage="Number(form.additional_discount_percentage) || 0" />

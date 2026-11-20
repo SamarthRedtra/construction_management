@@ -44,7 +44,17 @@ const isDraft = computed(() => doc.value?.docstatus === 0)
 // invoices have no controlled flag: everything about them is handled here
 const isControlled = computed(() => props.kind === "invoices" || Boolean(doc.value?.controlled_procurement) || (props.kind === "receipts" && Boolean(doc.value?.custom_purchase_order)))
 const deskUrl = computed(() => `/app/${config.value.doctype.toLowerCase().replace(/ /g, "-")}/${encodeURIComponent(props.docname)}`)
-const canSubmit = computed(() => isDraft.value && !["Pending Accounts", "Pending CEO"].includes(doc.value?.custom_po_price_status) && (props.kind === "transfers" ? ctx.value.can_transfer : ctx.value.can_purchase))
+const poPriceGuidance = computed(() => (props.kind === "orders" ? doc.value?.po_price_submit_guidance : null) || null)
+const submitBlockedByPrice = computed(() => Boolean(poPriceGuidance.value?.blocked && poPriceGuidance.value?.submit_action === "wait_approval"))
+const canSubmit = computed(() => isDraft.value && !submitBlockedByPrice.value
+	&& (props.kind !== "orders" || poPriceGuidance.value?.submit_action !== "add_reasons")
+	&& (props.kind === "transfers" ? ctx.value.can_transfer : ctx.value.can_purchase))
+const submitButtonLabel = computed(() => {
+	if (busy.value) return "Submitting…"
+	if (poPriceGuidance.value?.submit_action === "send_for_ceo") return "Submit for CEO approval"
+	if (poPriceGuidance.value?.submit_action === "wait_approval") return "Awaiting CEO approval"
+	return "Submit"
+})
 const manualLpo = computed(() => props.kind === "orders" && doc.value?.custom_lpo_type === "Manual")
 const approvalStatus = computed(() => doc.value?.custom_lpo_approval_status || "Draft")
 const canEditDraft = computed(() => props.kind === "orders" && isControlled.value && isDraft.value && ctx.value.can_purchase
@@ -116,6 +126,22 @@ function plainText(html) {
 	const div = document.createElement("div")
 	div.innerHTML = html || ""
 	return (div.textContent || "").replace(/\s+/g, " ").trim()
+}
+
+function poEditLineTo(lineNo) {
+	const name = doc.value?.name
+	if (!name) return "/purchase-orders"
+	return { path: `/purchase-orders/${encodeURIComponent(name)}/edit`, query: { line: String(lineNo) } }
+}
+
+function catalogItemTo(itemCode) {
+	return { path: "/catalog", query: itemCode ? { q: itemCode } : {} }
+}
+
+function poPriceRequestTo() {
+	const name = doc.value?.name
+	if (!name) return "/catalog/prices"
+	return { path: "/catalog/prices", query: { request: name } }
 }
 
 function time(value) {
@@ -213,9 +239,13 @@ async function submit() {
 	try {
 		if (props.kind === "transfers") await refreshTransferStock()
 		const result = await call("submit_document", { doctype: config.value.doctype, name: props.docname })
-		toast(result?.docstatus === 0 && result?.price_approval_status === "Pending CEO"
-			? `${props.docname} sent to CEO for price approval. It submits automatically once approved.`
-			: `${props.docname} submitted`)
+		if (result?.docstatus === 0 && result?.price_approval_status === "Pending CEO") {
+			toast(`${props.docname} sent to CEO for price approval. It submits automatically once approved.`)
+		} else if (result?.docstatus === 0 && doc.value?.po_price_submit_guidance?.blocked) {
+			toast(doc.value.po_price_submit_guidance.message || `${props.docname} could not be submitted yet.`)
+		} else {
+			toast(`${props.docname} submitted`)
+		}
 		await load()
 		activity.value?.load()
 		connections.value?.load()
@@ -327,14 +357,47 @@ onMounted(load)
 				<button v-if="canWriteOffSmallBalance" class="cp-btn" :disabled="busy" @click="writeOffOpen = true">Write off small balance</button>
 				<button v-if="canPay" class="cp-btn brand" @click="paymentOpen = true">Record payment</button>
 				<button v-if="canCreatePoPdc" class="cp-btn" @click="poPdcOpen = true">+ Post-dated cheque</button>
-				<button v-if="canSubmit && !manualLpo" class="cp-btn brand" :disabled="busy" @click="confirmOpen = true">{{ busy ? "Submitting…" : "Submit" }}</button>
+				<button v-if="(canSubmit || poPriceGuidance?.submit_action === 'send_for_ceo') && !manualLpo" class="cp-btn brand" :disabled="busy || submitBlockedByPrice" :title="poPriceGuidance?.message || ''" @click="confirmOpen = true">{{ submitButtonLabel }}</button>
 				<a v-if="!isControlled" class="cp-btn" :href="deskUrl" target="_blank">Open in Desk ↗</a>
 			</template>
 		</PageHeader>
 
 		<div v-if="!isControlled" class="cp-banner">Raised outside Controlled Procurement — view, print, email, comment, submit and receive here; edit the draft in Desk.</div>
 		<div v-else-if="isDraft" class="cp-banner">{{ ['Pending Accounts', 'Pending CEO'].includes(doc.custom_po_price_status) && manualLpo ? `${doc.custom_po_price_status} Price Approval — this Manual LPO is locked until the buying rates are approved.` : manualLpo ? `Manual LPO — ${approvalStatus}. Accounts and CEO approval are required before submission.` : `Draft — not posted yet. Submit it to ${kind === 'orders' ? 'send the order to the supplier' : kind === 'invoices' ? 'book the payable' : 'post it to stock'}.` }}</div>
-		<div v-if="kind === 'orders' && ['Pending Accounts', 'Pending CEO'].includes(doc.custom_po_price_status)" class="cp-banner">Buying-rate change pending. This PO already shows the proposed rate; catalog buying price updates after CEO approval. <span v-if="!manualLpo">You may edit the draft; saving replaces this proposal with the latest one.</span> <RouterLink to="/catalog/prices">View price requests</RouterLink></div>
+		<div v-if="kind === 'orders' && poPriceGuidance?.blocked && poPriceGuidance.title" class="cp-banner cp-warn" role="status">
+			<strong>{{ poPriceGuidance.title }}</strong>
+			<p style="margin: 8px 0 0">{{ poPriceGuidance.message }}</p>
+			<p v-if="poPriceGuidance.last_approved_at" class="cp-muted" style="margin: 8px 0 0">Last CEO price approval: {{ poPriceGuidance.last_approved_by || '—' }} · {{ poPriceGuidance.last_approved_at }}</p>
+			<table v-if="poPriceGuidance.pending_lines?.length" class="cp-table compact" style="margin-top: 12px">
+				<thead><tr><th>Line</th><th>Item</th><th class="num">Rate</th><th>Why</th></tr></thead>
+				<tbody>
+					<tr v-for="row in poPriceGuidance.pending_lines" :key="`${row.line_no}-${row.item_code}`">
+						<td>
+							<RouterLink v-if="canEditDraft" :to="poEditLineTo(row.line_no)" class="cp-link">Line {{ row.line_no }}</RouterLink>
+							<span v-else>{{ row.line_no }}</span>
+						</td>
+						<td>
+							<RouterLink :to="catalogItemTo(row.item_code)" class="cp-strong cp-link">{{ row.item_code }}</RouterLink>
+							<br /><span class="cp-muted">{{ row.description }}</span>
+						</td>
+						<td class="num">{{ formatNumber(row.rate) }}</td>
+						<td>
+							{{ row.detail }}
+							<span v-if="row.needs_price_change_reason" class="cp-pill warning" style="margin-top: 4px">Reason required</span>
+							<div v-if="canEditDraft && row.needs_price_change_reason" style="margin-top: 6px">
+								<RouterLink :to="poEditLineTo(row.line_no)" class="cp-link sm">Add reason on line {{ row.line_no }}</RouterLink>
+							</div>
+						</td>
+					</tr>
+				</tbody>
+			</table>
+			<div class="cp-guidance-links" style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 12px 16px">
+				<RouterLink v-if="canEditDraft" :to="`/purchase-orders/${encodeURIComponent(doc.name)}/edit`" class="cp-link">Edit draft</RouterLink>
+				<RouterLink :to="poPriceRequestTo()" class="cp-link">Price request for this PO</RouterLink>
+				<RouterLink to="/catalog/prices" class="cp-link">All price requests</RouterLink>
+			</div>
+		</div>
+		<div v-else-if="kind === 'orders' && ['Pending Accounts', 'Pending CEO'].includes(doc.custom_po_price_status)" class="cp-banner">Buying-rate change pending. This PO already shows the proposed rate; catalog buying price updates after CEO approval. <span v-if="!manualLpo">You may edit the draft; saving replaces this proposal with the latest one.</span> <RouterLink to="/catalog/prices">View price requests</RouterLink></div>
 		<div v-if="kind === 'orders' && doc.custom_po_price_history" class="cp-banner"><strong>Price decisions:</strong> <span v-for="(event, index) in JSON.parse(doc.custom_po_price_history || '[]')" :key="index">{{ event.action }} by {{ event.by }} on {{ event.at }}{{ event.comment ? ` — ${event.comment}` : '' }}<br /></span></div>
 		<div v-if="kind === 'transfers' && isDraft && doc.items?.some((row) => transferStockState(row.item_code) === 'short')" class="cp-banner cp-stock-shortage" role="status">⚠ Requested transfer quantity exceeds current stock in {{ doc.from_warehouse }}. You can keep this draft, but check stock before submitting.</div>
 		<div v-if="doc.previous_revision || doc.next_revision" class="cp-banner">
