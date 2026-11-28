@@ -181,6 +181,7 @@ override_doctype_class = {
 	"Sales Invoice": "construction_management.overrides.sales_invoice.SalesInvoiceOverride",
 	"Purchase Invoice": "construction_management.overrides.purchase_invoice.PurchaseInvoiceOverride",
 	"Purchase Receipt": "construction_management.overrides.purchase_receipt_class.PurchaseReceiptOverride",
+	"Stock Reconciliation": "construction_management.overrides.stock_reconciliation_class.StockReconciliationOverride",
 	"Process Statement Of Accounts": "construction_management.overrides.process_statement_of_accounts.ProcessStatementOfAccountsOverride",
 	"GL Entry": "construction_management.overrides.gl_entry.GLEntryOverride",
 	"Quotation": "construction_management.overrides.quotation.QuotationOverride",
@@ -234,6 +235,9 @@ doc_events = {
 			"construction_management.overrides.purchase_receipt.validate",
 			"construction_management.api.controlled_procurement.validate_transaction",
 		],
+	},
+	"Stock Reconciliation": {
+		"validate": "construction_management.overrides.stock_reconciliation.ensure_item_projects",
 	},
 	"Project": {
 		"before_insert": "construction_management.api.project_numbering.assign_project_number_if_missing",

@@ -96,10 +96,28 @@ def _consolidate_income_gl_by_boq_item(gl_map, income_accounts, unbilled_revenue
 	return _normalize_signed_gl_amounts(result)
 
 
+def _first_item_cost_center(si):
+	for item in si.get("items") or []:
+		if item.get("cost_center"):
+			return item.cost_center
+	return None
+
+
 def _flush_leftover_so_unbilled(
-	si, new_entries, so_reversal_budget, income_accounts, unbilled_revenue_acc, add_party_if_needed
+	si,
+	new_entries,
+	so_reversal_budget,
+	income_accounts,
+	unbilled_revenue_acc,
+	add_party_if_needed,
+	sales_debit_offset=0,
 ):
-	"""Debit Sales for SO unbilled that exceeds invoice work (after discount)."""
+	"""Debit Sales for SO unbilled that exceeds invoice work (after discount).
+
+	`sales_debit_offset` is retention/advance already debited with no Sales credit
+	to gross up (a full additional discount zeroes every net amount). Unbilled is
+	still credited for the full leftover; Sales is debited only for the plug.
+	"""
 	income_account = next(
 		(
 			item.income_account
@@ -115,34 +133,43 @@ def _flush_leftover_so_unbilled(
 		(entry for entry in new_entries if entry.get("account") == unbilled_revenue_acc),
 		next((entry for entry in new_entries if entry.get("account") in income_accounts), None),
 	)
-	cost_center = (template or {}).get("cost_center") or si.cost_center
+	cost_center = (
+		(template or {}).get("cost_center") or si.cost_center or _first_item_cost_center(si)
+	)
 	project = (template or {}).get("project") or si.project
 	boq_item = (template or {}).get("boq_item")
 	rate = si.get("conversion_rate") or 1
+	offset_left = flt(sales_debit_offset, 2)
 
 	for so_name, leftover in list(so_reversal_budget.items()):
 		amount = flt(leftover, 2)
 		if amount <= 0:
 			continue
 
-		sales_entry = si.get_gl_dict(
-			{
-				"account": income_account,
-				"against": si.customer,
-				"debit": amount,
-				"project": project,
-				"cost_center": cost_center,
-				"boq_item": boq_item,
-				"remarks": f"Decrease vs SO unbilled for {si.name}",
-			}
-		)
-		sales_entry.update(
-			{
-				"transaction_currency": si.currency,
-				"transaction_exchange_rate": rate,
-				"debit_in_transaction_currency": amount,
-			}
-		)
+		offset = min(offset_left, amount)
+		offset_left = flt(offset_left - offset, 2)
+		sales_debit = flt(amount - offset, 2)
+
+		if sales_debit > 0:
+			sales_entry = si.get_gl_dict(
+				{
+					"account": income_account,
+					"against": si.customer,
+					"debit": sales_debit,
+					"project": project,
+					"cost_center": cost_center,
+					"boq_item": boq_item,
+					"remarks": f"Decrease vs SO unbilled for {si.name}",
+				}
+			)
+			sales_entry.update(
+				{
+					"transaction_currency": si.currency,
+					"transaction_exchange_rate": rate,
+					"debit_in_transaction_currency": sales_debit,
+				}
+			)
+			new_entries.append(sales_entry)
 
 		unearned_entry = si.get_gl_dict(
 			add_party_if_needed(
@@ -166,7 +193,6 @@ def _flush_leftover_so_unbilled(
 			}
 		)
 
-		new_entries.append(sales_entry)
 		new_entries.append(unearned_entry)
 		so_reversal_budget[so_name] = 0
 
@@ -1579,10 +1605,13 @@ class SalesInvoiceOverride(SalesInvoice):
 			if flt(entry.get("debit"), 2) or flt(entry.get("credit"), 2):
 				new_entries.append(entry)
 
-		# 3. Add any unmatched deductions as orphans
+		# 3. Add any unmatched deductions as orphans.
+		# A full additional discount leaves no Sales credit to gross up, so those
+		# debits must reduce the leftover Sales debit instead of sitting on top of it.
+		ungrossed_deduction = 0.0
 		for i, d in enumerate(deductions):
 			if i not in processed_deduction_indices:
-				# Try to find a fallback income entry to credit
+				grossed_into_income = False
 				for entry in new_entries:
 					if entry.get("account") in income_accounts and flt(entry.get("credit")) > 0:
 						entry["credit"] = flt(entry.get("credit", 0)) + d["amount"]
@@ -1593,9 +1622,12 @@ class SalesInvoiceOverride(SalesInvoice):
 								entry["credit_in_account_currency"] = flt(entry.get("credit_in_account_currency", 0)) + d["transaction_amount"]
 							else:
 								entry["credit_in_account_currency"] = flt(entry.get("credit_in_account_currency", 0)) + d["amount"]
+						grossed_into_income = True
 						break
-				
-				# Add the deduction debit entry
+
+				if not grossed_into_income:
+					ungrossed_deduction = flt(ungrossed_deduction + flt(d["amount"]), 2)
+
 				deduction_entry = self.get_gl_dict(add_party_if_needed({
 					"account": d["account"],
 					"debit": d["amount"],
@@ -1622,6 +1654,7 @@ class SalesInvoiceOverride(SalesInvoice):
 			income_accounts,
 			unbilled_revenue_acc,
 			add_party_if_needed,
+			sales_debit_offset=ungrossed_deduction,
 		)
 		# Final safety: filter out any entries where both debit and credit are 0
 		new_entries = [

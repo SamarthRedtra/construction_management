@@ -23,6 +23,8 @@ from pathlib import Path
 import frappe
 from frappe.utils import cint, flt, getdate
 
+from construction_management.api.purchase_receipt_utils import get_warehouse_project
+
 CSV_NAME = "consumable_enable_stock_2026_11_03.csv"
 DEFAULT_FROM_DATE = "2026-09-01"
 POSTING_TIME = "00:00:01"
@@ -262,15 +264,16 @@ def submit_stock_reconciliations(company: str, rows: list[dict], from_date) -> l
 		if cost_center:
 			doc.cost_center = cost_center
 		for row in chunk:
-			doc.append(
-				"items",
-				{
-					"item_code": row["item_code"],
-					"warehouse": row["warehouse"],
-					"qty": row["qty"],
-					"valuation_rate": row["valuation_rate"],
-				},
-			)
+			line = {
+				"item_code": row["item_code"],
+				"warehouse": row["warehouse"],
+				"qty": row["qty"],
+				"valuation_rate": row["valuation_rate"],
+			}
+			project = get_warehouse_project(row["warehouse"], company=company)
+			if project:
+				line["project"] = project
+			doc.append("items", line)
 		doc.flags.ignore_permissions = True
 		doc.insert()
 		doc.submit()

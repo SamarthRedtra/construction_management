@@ -11,6 +11,43 @@ function _controlled_catalog_item_query() {
 	};
 }
 
+function _apply_warehouse_project(frm, warehouse, target_row) {
+	if (!warehouse || !frm.doc.company) return;
+	frappe.call({
+		method: "construction_management.api.purchase_receipt_utils.get_warehouse_project",
+		args: {
+			warehouse,
+			company: frm.doc.company,
+		},
+		callback(r) {
+			if (!r.message) return;
+			if (target_row) {
+				if (target_row.project === r.message) return;
+				frappe.model.set_value(
+					target_row.doctype,
+					target_row.name,
+					"project",
+					r.message
+				);
+			} else {
+				(frm.doc.items || []).forEach((row) => {
+					const line_wh = row.warehouse || frm.doc.set_warehouse;
+					if (line_wh !== warehouse) return;
+					if (row.project === r.message) return;
+					frappe.model.set_value(row.doctype, row.name, "project", r.message);
+				});
+			}
+			frappe.show_alert(
+				{
+					message: __("Project {0} linked from Warehouse", [r.message]),
+					indicator: "green",
+				},
+				3
+			);
+		},
+	});
+}
+
 frappe.ui.form.on("Stock Reconciliation", {
 	onload(frm) {
 		frm.set_query("item_code", "items", _controlled_catalog_item_query);
@@ -23,6 +60,17 @@ frappe.ui.form.on("Stock Reconciliation", {
 		frm.add_custom_button(__("Fetch Items from Controlled Catalog"), () => {
 			frm.events.fetch_controlled_catalog_items(frm);
 		});
+	},
+
+	set_warehouse(frm) {
+		const warehouse = frm.doc.set_warehouse;
+		if (!warehouse) return;
+		(frm.doc.items || []).forEach((row) => {
+			if (!row.warehouse || row.warehouse === warehouse) {
+				frappe.model.set_value(row.doctype, row.name, "warehouse", warehouse);
+			}
+		});
+		_apply_warehouse_project(frm, warehouse);
 	},
 
 	fetch_controlled_catalog_items(frm) {
@@ -68,6 +116,9 @@ frappe.ui.form.on("Stock Reconciliation", {
 							return;
 						}
 						frm.clear_table("items");
+						if (data.warehouse) {
+							frm.set_value("set_warehouse", data.warehouse);
+						}
 						r.message.forEach((row) => {
 							const item = frm.add_child("items");
 							$.extend(item, row);
@@ -84,5 +135,13 @@ frappe.ui.form.on("Stock Reconciliation", {
 			__("Fetch from Controlled Catalog"),
 			__("Update")
 		);
+	},
+});
+
+frappe.ui.form.on("Stock Reconciliation Item", {
+	warehouse(frm, cdt, cdn) {
+		const row = frappe.get_doc(cdt, cdn);
+		if (!row.warehouse) return;
+		_apply_warehouse_project(frm, row.warehouse, row);
 	},
 });

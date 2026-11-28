@@ -257,9 +257,37 @@ function toggleLineAllocation(row) {
 	row.use_override = !row.use_override
 }
 
+function rateNeedsCeoApproval(row) {
+	if (row.fetched_rate == null) return row.rate_edited && Number(row.rate) > 0
+	return Number(row.rate) > Number(row.fetched_rate) + 1e-6
+}
+
 function needsSubmitApproval(row) {
 	return form.lpo_type !== "Manual" && ["Consumable", "Service"].includes(row.controlled_item_type) && row.item_code
-		&& row.rate_edited && (row.fetched_rate == null || Number(row.rate) !== Number(row.fetched_rate) || Boolean(row.price_change_reason))
+		&& row.rate_edited && rateNeedsCeoApproval(row)
+}
+
+function isPoOnlyItemType(row) {
+	return ["Consumable", "Service"].includes(row.controlled_item_type)
+}
+
+function guidanceNeedsPriceReason(lineIndex) {
+	const lineNo = lineIndex + 1
+	return Boolean(
+		submitGuidance.value?.pending_lines?.some(
+			(entry) => entry.line_no === lineNo && entry.needs_price_change_reason
+		)
+	)
+}
+
+function showPriceChangeReason(row, lineIndex) {
+	if (!row.item_code || form.lpo_type === "Manual") return false
+	if (guidanceNeedsPriceReason(lineIndex)) return true
+	return Boolean(row.rate_edited && rateNeedsCeoApproval(row))
+}
+
+function priceChangeReasonRequired(row, lineIndex) {
+	return guidanceNeedsPriceReason(lineIndex) || (row.rate_edited && rateNeedsCeoApproval(row))
 }
 
 function purchaseOrderPayload() {
@@ -523,7 +551,7 @@ onMounted(async () => {
 									<ItemPicker v-model="row.item_code" :display-name="row.item_name" :supplier="form.lpo_type === 'Manual' ? '' : form.supplier" :disabled="form.lpo_type === 'Manual' && !form.supplier" :hide-code="true" :unique-items="true" @selected="selectItem(row, $event)" @cleared="clearItem(row)" />
 									<small v-if="row.item_code" class="cp-muted">{{ [row.item_code, row.controlled_item_type].filter(Boolean).join(" · ") }}</small>
 									<span v-if="row.controlled_procurement_catalog" class="cp-pill info" style="margin-left: 6px">Controlled</span>
-									<span v-if="needsSubmitApproval(row)" class="cp-pill warning" style="margin-left: 6px" title="Consumable/Service price differs from the catalog; this PO only">Needs CEO approval on submit</span>
+									<span v-if="needsSubmitApproval(row)" class="cp-pill warning" style="margin-left: 6px" title="Rate is above catalog; CEO approval on submit (PO-only for Consumable/Service)">Needs CEO approval on submit</span>
 									<span v-if="row.not_in_catalog" class="cp-pill warning" style="margin-left: 6px" title="Copied from a PO raised outside the catalog">Not in catalog: pick a catalog item</span>
 									<small v-if="!row.use_override" class="cp-muted" style="display: block">{{ orderAllocationLabel }}</small>
 									<button type="button" class="cp-link sm" @click="toggleLineAllocation(row)">{{ row.use_override ? "Use order allocation" : "Different project / BOQ for this line" }}</button>
@@ -531,7 +559,25 @@ onMounted(async () => {
 								<td>{{ row.item_code ? form.supplier : "—" }}</td>
 								<td><input v-model.number="row.qty" class="cp-input num" type="number" min="0.0001" step="any" required /></td>
 								<td><span class="cp-muted">{{ row.stock_uom || "—" }}</span></td>
-								<td><input v-model.number="row.rate" class="cp-input num" type="number" min="0.000001" step="any" :title="row.price_loading ? 'Loading buying price…' : ''" @input="row.rate_edited = true; row.price_missing = false" /><small v-if="row.price_loading" class="cp-hint">Loading price…</small><small v-else-if="row.price_missing" class="cp-overdue">No buying price; enter a rate</small><input v-if="row.rate_edited && (row.fetched_rate == null || Number(row.rate) !== Number(row.fetched_rate) || row.price_change_reason)" v-model="row.price_change_reason" class="cp-input" style="margin-top: 6px" placeholder="Reason for changed price" /></td>
+								<td>
+									<input v-model.number="row.rate" class="cp-input num" type="number" min="0.000001" step="any" :title="row.price_loading ? 'Loading buying price…' : ''" @input="row.rate_edited = true; row.price_missing = false" />
+									<small v-if="row.price_loading" class="cp-hint">Loading price…</small>
+									<small v-else-if="row.price_missing" class="cp-overdue">No buying price; enter a rate</small>
+									<template v-if="showPriceChangeReason(row, index)">
+										<input
+											:id="`po-line-${index + 1}-price-reason`"
+											v-model="row.price_change_reason"
+											class="cp-input"
+											:class="{ 'cp-input-warn': priceChangeReasonRequired(row, index) && !row.price_change_reason?.trim() }"
+											style="margin-top: 6px"
+											:placeholder="isPoOnlyItemType(row) ? 'Reason for higher PO rate (CEO approval)' : 'Reason for higher buying rate'"
+											:aria-required="priceChangeReasonRequired(row, index) ? 'true' : undefined"
+										/>
+										<small v-if="isPoOnlyItemType(row)" class="cp-hint" style="display: block; margin-top: 4px">
+											Required when the rate is above the catalog (CEO approval). Lower rates do not need approval.
+										</small>
+									</template>
+								</td>
 								<td><VatSelect v-model="row.vat" /><small class="cp-line-vat">{{ formatCurrency(lineTax(index)) }}</small></td>
 								<td class="num">{{ formatCurrency((row.qty || 0) * (row.rate || 0)) }}</td>
 								<td><button type="button" class="cp-remove" :disabled="form.items.length === 1" aria-label="Remove line" @click="form.items.splice(index, 1)">×</button></td>

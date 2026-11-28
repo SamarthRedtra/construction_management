@@ -38,6 +38,14 @@ def _current(item_code, supplier, company, date):
 
 PO_ONLY_ITEM_TYPES = {"Consumable", "Service"}
 PO_ONLY_LPO_TYPES = {"Standard", "Open"}
+RATE_EPS = 1e-6
+
+
+def requires_ceo_price_approval(active_rate, proposed) -> bool:
+	"""CEO is required for first-time catalog prices and for increases; decreases skip CEO."""
+	if active_rate is None:
+		return True
+	return flt(proposed) > flt(active_rate) + RATE_EPS
 
 
 def _po_only(item_code, kind) -> bool:
@@ -81,6 +89,8 @@ def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=Fa
 			frappe.throw(_("The buying price for {0} changed while editing. Refresh the item price before saving.").format(code))
 		if old and not cint(row.get("rate_edited")) and proposed != active_rate:
 			frappe.throw(_("The buying price for {0} changed while editing. Refresh the item price before saving.").format(code))
+		if active_rate is not None and not requires_ceo_price_approval(active_rate, proposed):
+			continue  # Decreases and at-catalog rates do not need CEO approval.
 		reason = (row.get("price_change_reason") or "").strip()
 		if not reason and active_rate is None:
 			reason = _("No catalog price for supplier {0}").format(supplier)
@@ -97,6 +107,74 @@ def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=Fa
 			"old_active_rate": active_rate, "old_active_supplier": active.get("supplier") or "",
 			"old_active_item_price": active.get("item_price") or ""})
 	return changes
+
+
+def _catalog_decrease_candidate(company, supplier, date, row, kind, previous=None, defer_po_only=False):
+	"""Return catalog decrease payload when a stockable line is intentionally below catalog."""
+	code = row.get("item_code")
+	if not code:
+		return None
+	proposed = _rate(row.get("rate"))
+	if defer_po_only and _po_only(code, kind):
+		return None
+	old = None
+	if previous and getattr(previous, "supplier", None) == supplier:
+		old_rows = list(previous.items) if previous else []
+		old = next((item for item in old_rows if item.name == row.get("docname") and item.item_code == code), None)
+	if old and flt(old.rate) == proposed:
+		return None
+	if _po_only(code, kind):
+		return None
+	active = _current(code, supplier, company, date)
+	active_rate = flt(active.get("rate")) if active.get("rate") is not None else None
+	if active_rate is None or requires_ceo_price_approval(active_rate, proposed):
+		return None
+	if not old and not cint(row.get("rate_edited")) and proposed != active_rate:
+		return None
+	if old and not cint(row.get("rate_edited")) and proposed != active_rate:
+		return None
+	price_list = active.get("price_list") or frappe.db.get_value("Supplier", supplier, "default_price_list") or "Standard Buying"
+	return {
+		"item_code": code,
+		"rate": proposed,
+		"price_list": price_list,
+		"uom": frappe.db.get_value("Item", code, "stock_uom"),
+	}
+
+
+def apply_catalog_decreases_from_rows(po, company, supplier, date, rows, lpo_type=None, previous=None, defer_po_only=False):
+	"""Write catalog Item Prices for intentional decreases without CEO approval."""
+	kind = _kind(lpo_type, previous)
+	source = f"po-decrease:{po.name}"
+	seen = set()
+	for row in rows:
+		spec = _catalog_decrease_candidate(company, supplier, date, row, kind, previous=previous, defer_po_only=defer_po_only)
+		if not spec:
+			continue
+		key = (spec["item_code"], spec["price_list"], spec["uom"] or "")
+		if key in seen:
+			continue
+		seen.add(key)
+		frappe.db.sql("select name from `tabItem` where name = %s for update", spec["item_code"])
+		current = prices._price(spec["item_code"], supplier, spec["price_list"], spec["uom"])
+		if current and flt(current.price_list_rate) <= flt(spec["rate"]) + RATE_EPS:
+			continue
+		with prices.approved_price_write(source):
+			if current:
+				price = frappe.get_doc("Item Price", current.name)
+				price.price_list_rate = spec["rate"]
+				price.save(ignore_permissions=True)
+			else:
+				price = frappe.get_doc({
+					"doctype": "Item Price",
+					"item_code": spec["item_code"],
+					"supplier": supplier or None,
+					"price_list": spec["price_list"],
+					"uom": spec["uom"],
+					"buying": 1,
+					"price_list_rate": spec["rate"],
+				})
+				price.insert(ignore_permissions=True)
 
 
 def _approved_lines(doc) -> set[tuple]:
@@ -202,6 +280,13 @@ def explain_po_price_submit_guidance(doc) -> dict:
 			continue
 		if (index, item.item_code, flt(item.rate)) in approved_keys:
 			continue
+		try:
+			catalog = _current(item.item_code, doc.supplier, doc.company, doc.transaction_date)
+			catalog_rate = flt(catalog.get("rate")) if catalog.get("rate") is not None else None
+		except frappe.ValidationError:
+			catalog_rate = None
+		if catalog_rate is not None and not requires_ceo_price_approval(catalog_rate, flt(item.rate)):
+			continue  # At or below catalog: no CEO for PO-only decreases.
 		item_approved_rates = [
 			flt(change.get("rate"))
 			for change in approved_changes
@@ -330,8 +415,14 @@ def validate_purchase_order(doc, method=None):
 		if old and old.name == row.name and flt(old.rate) == flt(row.rate):
 			continue
 		active = _current(row.item_code, doc.supplier, doc.company, doc.transaction_date)
-		if active.get("rate") is None or flt(active.rate) != flt(row.rate):
+		if active.get("rate") is None:
 			frappe.throw(_("A changed controlled buying rate requires a CEO price proposal in Procurement."), frappe.PermissionError)
+		catalog_rate = flt(active.get("rate"))
+		if catalog_rate == flt(row.rate):
+			continue
+		if flt(row.rate) < catalog_rate - RATE_EPS:
+			continue
+		frappe.throw(_("A changed controlled buying rate requires a CEO price proposal in Procurement."), frappe.PermissionError)
 
 
 def before_submit_purchase_order(doc, method=None):
@@ -363,8 +454,14 @@ def validate_purchase_order_item(doc, method=None):
 	if flt(doc.rate) <= 0:
 		frappe.throw(_("Controlled Purchase Order rates must be positive."))
 	active = _current(doc.item_code, po.supplier, po.company, po.transaction_date)
-	if active.get("rate") is None or flt(active.rate) != flt(doc.rate):
+	if active.get("rate") is None:
 		frappe.throw(_("A changed controlled buying rate requires CEO approval through Procurement."), frappe.PermissionError)
+	catalog_rate = flt(active.get("rate"))
+	if catalog_rate == flt(doc.rate):
+		return
+	if flt(doc.rate) < catalog_rate - RATE_EPS:
+		return
+	frappe.throw(_("A changed controlled buying rate requires CEO approval through Procurement."), frappe.PermissionError)
 
 
 def stage(doc, changes, submitted_items=None, submit_on_approval=False):

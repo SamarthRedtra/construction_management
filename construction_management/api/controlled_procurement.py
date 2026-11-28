@@ -1431,6 +1431,10 @@ def create_purchase_order(data: str | dict) -> dict:
 	message_count = len(getattr(frappe.local, "message_log", []))
 	try:
 		doc.insert()
+		po_price_approvals.apply_catalog_decreases_from_rows(
+			doc, company, data.get("supplier"), data.get("order_date") or today(), items,
+			lpo_type=data.get("lpo_type") or "Standard", defer_po_only=True,
+		)
 		po_price_approvals.stage(doc, price_changes)
 	except frappe.UniqueValidationError:
 		if not request_id:
@@ -1515,6 +1519,10 @@ def update_purchase_order(name: str, data: str | dict) -> dict:
 	_apply_taxes(doc, data.get("taxes_and_charges"), [row.get("vat") for row in items])
 	doc.flags.controlled_procurement_api = True
 	doc.save()
+	po_price_approvals.apply_catalog_decreases_from_rows(
+		doc, doc.company, data.get("supplier"), data.get("order_date") or doc.transaction_date, items, doc,
+		lpo_type=data.get("lpo_type") or "Standard", defer_po_only=True,
+	)
 	po_price_approvals.stage(doc, price_changes)
 	return {"doctype": doc.doctype, "name": doc.name, "price_approval_status": frappe.db.get_value("Purchase Order", doc.name, "custom_po_price_status")}
 
@@ -2099,6 +2107,7 @@ def update_purchase_order_items(name: str, items: str | list) -> dict:
 		if changes:
 			po_price_approvals.stage(po, changes, trans_items)
 			return {"name": name, "price_approval_status": frappe.db.get_value("Purchase Order", name, "custom_po_price_status")}
+		po_price_approvals.apply_catalog_decreases_from_rows(po, po.company, po.supplier, po.transaction_date, items, previous=po)
 	update_child_qty_rate("Purchase Order", json.dumps(trans_items), name)
 	return {"name": name}
 
@@ -2767,6 +2776,59 @@ def _catalog_request_status(origin: str) -> str:
 	return "Pending CEO" if origin == "Accounts" else "Pending Accounts"
 
 
+def validate_catalog_item_type_change(
+	item_code: str,
+	new_type: str,
+	current_type: str | None = None,
+) -> None:
+	"""Block catalog retypes that ERPNext Item.validate_fixed_asset would reject on save."""
+	if not item_code or not frappe.db.exists("Item", item_code):
+		return
+	new_type = new_type or STOCKABLE
+	if current_type is None:
+		current_type = frappe.db.get_value("Item", item_code, "controlled_item_type") or STOCKABLE
+	if new_type == current_type:
+		return
+	is_fixed = cint(frappe.db.get_value("Item", item_code, "is_fixed_asset"))
+	was_asset = current_type == ASSET or is_fixed
+	will_be_asset = new_type == ASSET
+	if was_asset and not will_be_asset:
+		if frappe.db.exists("Asset", {"item_code": item_code, "docstatus": 1}):
+			frappe.throw(
+				_(
+					"Item {0}: cannot change catalog type away from Asset while submitted Asset records exist."
+				).format(item_code)
+			)
+	if will_be_asset and not was_asset:
+		if frappe.db.exists("Stock Ledger Entry", {"item_code": item_code, "is_cancelled": 0}):
+			frappe.throw(
+				_(
+					"Item {0}: cannot change catalog type to Asset after stock ledger entries exist."
+				).format(item_code)
+			)
+
+
+def catalog_item_type_change_blocked(item_code: str, new_type: str, current_type: str | None = None) -> str | None:
+	"""Return a user-facing reason when a retype is blocked, else None (for patches/preflight)."""
+	if not item_code or not frappe.db.exists("Item", item_code):
+		return f"Item {item_code} does not exist."
+	new_type = new_type or STOCKABLE
+	if current_type is None:
+		current_type = frappe.db.get_value("Item", item_code, "controlled_item_type") or STOCKABLE
+	if new_type == current_type:
+		return None
+	is_fixed = cint(frappe.db.get_value("Item", item_code, "is_fixed_asset"))
+	was_asset = current_type == ASSET or is_fixed
+	will_be_asset = new_type == ASSET
+	if was_asset and not will_be_asset and frappe.db.exists("Asset", {"item_code": item_code, "docstatus": 1}):
+		return "submitted Asset records exist"
+	if will_be_asset and not was_asset and frappe.db.exists(
+		"Stock Ledger Entry", {"item_code": item_code, "is_cancelled": 0}
+	):
+		return "stock ledger entries exist"
+	return None
+
+
 def _catalog_uom(value: str) -> str:
 	value = str(value or "Nos").strip()
 	aliases = {"nos.": "Nos", "ton": "Tonne", "hrs": "Hour", "monthly": "Months"}
@@ -2818,6 +2880,10 @@ def _catalog_request_row(data: dict, company: str, supplier_link_only: bool = Fa
 	if existing and frappe.db.get_value("Item", existing, "disabled"):
 		frappe.throw(_("Item {0} is disabled. Create an approved replacement item instead.").format(existing))
 	if existing:
+		existing_type = frappe.db.get_value("Item", existing, "controlled_item_type")
+		if item_type != (existing_type or STOCKABLE):
+			validate_catalog_item_type_change(existing, item_type, existing_type)
+	if existing:
 		existing_meta = frappe.db.get_value(
 			"Item",
 			existing,
@@ -2853,7 +2919,7 @@ def _catalog_request_row(data: dict, company: str, supplier_link_only: bool = Fa
 		"item_group": data["item_group"],
 		"item_type": item_type,
 		"stock_uom": stock_uom,
-		"asset_category": asset_category or "",
+		"asset_category": (asset_category or "") if item_type == ASSET else "",
 		"expense_account": expense_account or "",
 		"supplier": supplier,
 		"rate": rate,
@@ -3102,13 +3168,25 @@ def create_catalog_item_edit_request(data: str | dict) -> dict:
 	supplier = (payload.get("supplier")
 		or frappe.db.get_value("Item Supplier", {"parent": item.name, "parenttype": "Item"}, "supplier")
 		or "")
+	new_type = payload.get("item_type") or current.controlled_item_type
+	validate_catalog_item_type_change(item.name, new_type, current.controlled_item_type)
+	asset_category = ""
+	if new_type == ASSET:
+		asset_category = (payload.get("asset_category") or current.asset_category or "").strip()
+		if not asset_category:
+			company_rules = frappe.db.get_value(
+				"Company", payload.get("company") or _active_company(), "controlled_asset_category"
+			)
+			asset_category = company_rules or ""
+		if not asset_category:
+			frappe.throw(_("Configure or select an Asset Category for Asset items."))
 	row = {
 		"item_code": item.name,
 		"item_name": payload.get("item_name") or current.item_name,
 		"item_group": payload.get("item_group") or current.item_group,
-		"item_type": payload.get("item_type") or current.controlled_item_type,
+		"item_type": new_type,
 		"stock_uom": payload.get("stock_uom") or current.stock_uom,
-		"asset_category": payload.get("asset_category") or current.asset_category,
+		"asset_category": asset_category,
 		"expense_account": payload.get("expense_account") or current.expense_account,
 		"supplier": supplier,
 		# Price changes go through Propose price / Price requests, never Item Edit.
@@ -3579,12 +3657,12 @@ def _materialize_catalog_request_items(doc) -> None:
 			"controlled_catalog_version": doc.name,
 		})
 		if row.item_type in STOCK_TYPES:
-			item.update({"is_stock_item": 1, "is_fixed_asset": 0})
+			item.update({"is_stock_item": 1, "is_fixed_asset": 0, "asset_category": None})
 		elif row.item_type == ASSET:
 			item.update({"is_stock_item": 0, "is_fixed_asset": 1, "asset_category": row.asset_category or None})
 		else:
 			# Service items stay company-agnostic; expense account lives in Item Defaults per company.
-			item.update({"is_stock_item": 0, "is_fixed_asset": 0})
+			item.update({"is_stock_item": 0, "is_fixed_asset": 0, "asset_category": None})
 			_set_item_expense_account(item, doc.company, row.expense_account or frappe.db.get_value("Company", doc.company, "controlled_service_expense_account"))
 		item.flags.controlled_procurement_api = True
 		if item.is_new():
@@ -3768,7 +3846,14 @@ def get_controlled_catalog_stock_reconciliation_items(
 		warehouse, posting_date, posting_time, company,
 		item_code=item_code, ignore_empty_stock=ignore_empty_stock,
 	) or []
-	return _filter_stock_reco_rows_to_catalog(rows)
+	rows = _filter_stock_reco_rows_to_catalog(rows)
+	from construction_management.api.purchase_receipt_utils import get_warehouse_project
+
+	project = get_warehouse_project(warehouse, company=company)
+	if project:
+		for row in rows:
+			row["project"] = project
+	return rows
 
 
 def _filter_stock_reco_rows_to_catalog(rows: list) -> list:

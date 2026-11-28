@@ -140,6 +140,7 @@ select.cp-input { appearance: none; background-image: url("data:image/svg+xml,%3
 .cp-inline-input { display: flex; align-items: center; gap: 10px; }
 .cp-inline-input .cp-link { white-space: nowrap; }
 .cp-warn { color: var(--warning) !important; font-weight: 500; }
+.cp-input-warn { border-color: var(--warning); }
 tr.cp-line-highlight > td { background: color-mix(in srgb, var(--warning) 18%, var(--surface)); transition: background 0.3s ease; }
 .cp-line-no { width: 2.75rem; min-width: 2.75rem; text-align: center; color: var(--ink-2); font-weight: 600; vertical-align: top; padding-top: 14px; }
 .cp-table-footer-actions { display: flex; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); }

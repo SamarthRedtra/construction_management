@@ -370,6 +370,7 @@ function open_boq_service_picker(frm, options = {}) {
 
 	d._direct_boq = directBoq;
 	d._credit_mode = creditMode;
+	d._frm = frm;
 
 	d.set_query('boq_item', () => ({
 		filters: { project: frm.doc.project, linked_item: ['!=', ''] },
@@ -411,6 +412,21 @@ function open_boq_service_picker(frm, options = {}) {
 
 function _boq_service_links_sales_order(d) {
 	return !d._direct_boq;
+}
+
+function _boq_dialog_allows_negative_qty(d, frm) {
+	if (d._credit_mode) {
+		return true;
+	}
+	const details = d._boq_service_details || {};
+	if (d._direct_boq && cint(details.allow_negative_boq_invoice_qty)) {
+		return true;
+	}
+	return false;
+}
+
+function _boq_dialog_is_credit_qty(d, frm, invoice_qty) {
+	return flt(invoice_qty) < 0 && _boq_dialog_allows_negative_qty(d, frm);
 }
 
 function _load_boq_service_details(frm, d, boqItem) {
@@ -482,6 +498,7 @@ function _render_boq_billing_hint(d, details) {
 
 function _refresh_boq_service_dialog_balance(d) {
 	const details = d._boq_service_details;
+	const frm = d._frm;
 	if (!details) {
 		_render_boq_qty_hint(d, null);
 		return;
@@ -501,7 +518,7 @@ function _refresh_boq_service_dialog_balance(d) {
 		});
 		return;
 	}
-	if (d._credit_mode && invoice_qty < 0) {
+	if (frm && _boq_dialog_is_credit_qty(d, frm, invoice_qty)) {
 		const credit_qty = Math.abs(invoice_qty);
 		const max_credit = flt(details.creditable_qty);
 		if (credit_qty > max_credit + 1e-6) {
@@ -512,7 +529,11 @@ function _refresh_boq_service_dialog_balance(d) {
 				credit_exceeds: true,
 			});
 		} else {
-			_render_boq_qty_hint(d, { credit_hint: true, info_only: true });
+			_render_boq_qty_hint(d, {
+				credit_hint: true,
+				info_only: true,
+				direct_negative: !!(d._direct_boq && !d._credit_mode),
+			});
 		}
 		return;
 	}
@@ -528,6 +549,8 @@ function _refresh_boq_service_dialog_balance(d) {
 		});
 	} else if (details.boq_locked) {
 		_render_boq_qty_hint(d, { boq_locked: true, info_only: true });
+	} else if (d._direct_boq && !d._credit_mode && cint(details.allow_negative_boq_invoice_qty)) {
+		_render_boq_qty_hint(d, { direct_negative_hint: true, info_only: true });
 	} else {
 		_render_boq_qty_hint(d, null);
 	}
@@ -539,10 +562,21 @@ function _render_boq_qty_hint(d, hint) {
 	if (!hint) {
 		return;
 	}
-	if (hint.credit_hint && hint.info_only) {
+	if (hint.direct_negative_hint && hint.info_only) {
 		$wrap.html(`
 			<div class="text-muted small" style="margin:8px 0 0;">
-				${__('Credit reduces billed BOQ progress. Use negative invoice qty (Sales Return requires negative qty on all work lines).')}
+				${__('Negative qty reduces billed BOQ progress (company setting enabled).')}
+			</div>
+		`);
+		return;
+	}
+	if (hint.credit_hint && hint.info_only) {
+		const msg = hint.direct_negative
+			? __('Negative qty reduces billed BOQ progress (company setting enabled).')
+			: __('Credit reduces billed BOQ progress. Use negative invoice qty (Sales Return requires negative qty on all work lines).');
+		$wrap.html(`
+			<div class="text-muted small" style="margin:8px 0 0;">
+				${msg}
 			</div>
 		`);
 		return;
@@ -616,15 +650,15 @@ function _add_boq_service_from_dialog(frm, d, values) {
 			return;
 		}
 	}
-	if (!credit_mode && invoice_qty <= 0) {
-		frappe.msgprint(__('Invoice quantity must be greater than zero.'));
+	if (invoice_qty === 0) {
+		frappe.msgprint(__('Invoice quantity cannot be zero.'));
 		return;
 	}
 	if (credit_mode && invoice_qty >= 0) {
 		frappe.msgprint(__('Credit requires a negative invoice quantity.'));
 		return;
 	}
-	if (invoice_qty < 0 && !credit_mode && !cint(details.allow_negative_boq_invoice_qty) && !cint(frm.doc.is_return)) {
+	if (invoice_qty < 0 && !_boq_dialog_allows_negative_qty(d, frm)) {
 		frappe.msgprint(__('Enable Allow Negative BOQ Invoice Qty in BOQ Settings or use a Sales Return.'));
 		return;
 	}
@@ -646,7 +680,7 @@ function _add_boq_service_from_dialog(frm, d, values) {
 		const billed = flt(final_details.billed_qty);
 		const total = needs_boq_update ? boq_total_qty : flt(final_details.total_qty);
 		const balance = Math.max(0, total - billed);
-		if (invoice_qty > balance && !cint(final_details.allow_overbilling)) {
+		if (invoice_qty > 0 && invoice_qty > balance && !cint(final_details.allow_overbilling)) {
 			frappe.msgprint(
 				__('Invoice quantity cannot exceed the available BOQ quantity ({0}). Increase BOQ Total Qty or use the suggested value.',
 					[balance])

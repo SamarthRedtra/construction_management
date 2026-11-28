@@ -54,6 +54,14 @@ const groupChangeForm = reactive({ company: ctx.value.default_company || "", ite
 const editingItem = ref(false)
 const itemEditSaving = ref(false)
 const itemEditForm = reactive({ company: ctx.value.default_company || "", item_code: "", item_name: "", item_group: "", item_type: "Stockable", stock_uom: "Nos", supplier: "", rate: 0, asset_category: "", expense_account: "" })
+watch(() => itemEditForm.item_type, (type) => {
+	if (type !== "Asset") itemEditForm.asset_category = ""
+	if (type !== "Service") itemEditForm.expense_account = ""
+})
+watch(() => itemForm.item_type, (type) => {
+	if (type !== "Asset") itemForm.asset_category = ""
+	if (type !== "Service") itemForm.expense_account = ""
+})
 const emptyItem = { item_type: "Stockable", item_name: "", item_code: "", item_group: "", stock_uom: "Nos", supplier: "", rate: 0, asset_category: "", expense_account: "" }
 const itemForm = reactive({ company: ctx.value.default_company || "", ...emptyItem })
 const existingCatalogMatch = ref(null)

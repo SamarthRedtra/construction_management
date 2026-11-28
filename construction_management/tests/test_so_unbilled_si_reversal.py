@@ -205,3 +205,70 @@ class TestSOUnbilledDecreaseDebitsSales(IntegrationTestCase):
 		self.assertAlmostEqual(debtors_dr, 55998.69, places=2)
 		self.assertAlmostEqual(vat_cr, 2666.60, places=2)
 		self.assertAlmostEqual(total_debit, total_credit, places=2)
+
+
+class TestSOUnbilledZeroNetDiscount(IntegrationTestCase):
+	"""Full additional discount leaves no Sales credit. Retention and advance stay as debits
+	and reduce the Sales plug; Unbilled is still credited for the whole open balance.
+
+	TINV/1148/2026-SEP/1, discount 84,271, SAL-ORD-2026-00405 unbilled 226,649.87.
+	"""
+
+	SI = "TINV/1148/2026-SEP/1"
+	UNBILLED = "Unbilled Receivables - MRG"
+	SALES = "Sales - MRG"
+	RETENTION = "Project Retention - MRG"
+	ADVANCE = "Advance from customer - MRG"
+	COST_CENTER = "Main - MRG"
+	EXPECTED_UNBILLED = 226649.87
+	EXPECTED_RETENTION = 9630.98
+	EXPECTED_ADVANCE = 2407.74
+	EXPECTED_SALES_DR = 214611.15
+
+	def setUp(self):
+		if not frappe.db.exists("Sales Invoice", self.SI):
+			self.skipTest(f"{self.SI} not on site")
+
+	@patch("construction_management.overrides.sales_invoice.get_remaining_so_unbilled_balance")
+	@patch("construction_management.overrides.sales_invoice.find_journal_entry_by_so")
+	def test_zero_net_offsets_sales_debit_by_deductions(self, mock_find_je, mock_remaining):
+		from construction_management.overrides.sales_invoice import SalesInvoiceOverride
+
+		mock_find_je.return_value = "ACC-JV-2026-05751"
+		mock_remaining.return_value = self.EXPECTED_UNBILLED
+		si = frappe.get_doc("Sales Invoice", self.SI)
+
+		orig = frappe.db.get_single_value
+
+		def patched(dt, fn, *a, **k):
+			if dt == "Accounts Settings" and fn == "book_stock_expense_gl_entries":
+				return 0
+			return orig(dt, fn, *a, **k)
+
+		frappe.db.get_single_value = patched
+		try:
+			gl = SalesInvoiceOverride.get_gl_entries(si) or []
+		finally:
+			frappe.db.get_single_value = orig
+
+		sales_dr = sum(flt(e.get("debit")) for e in gl if e.get("account") == self.SALES)
+		sales_cr = sum(flt(e.get("credit")) for e in gl if e.get("account") == self.SALES)
+		unbilled_cr = sum(flt(e.get("credit")) for e in gl if e.get("account") == self.UNBILLED)
+		retention_dr = sum(flt(e.get("debit")) for e in gl if e.get("account") == self.RETENTION)
+		advance_dr = sum(flt(e.get("debit")) for e in gl if e.get("account") == self.ADVANCE)
+		total_debit = sum(flt(e.get("debit")) for e in gl)
+		total_credit = sum(flt(e.get("credit")) for e in gl)
+		sales_centers = {
+			e.get("cost_center") for e in gl if e.get("account") == self.SALES and flt(e.get("debit"))
+		}
+		unbilled_centers = {
+			e.get("cost_center") for e in gl if e.get("account") == self.UNBILLED and flt(e.get("credit"))
+		}
+
+		self.assertAlmostEqual(unbilled_cr, self.EXPECTED_UNBILLED, places=2)
+		self.assertAlmostEqual(retention_dr, self.EXPECTED_RETENTION, places=2)
+		self.assertAlmostEqual(advance_dr, self.EXPECTED_ADVANCE, places=2)
+		self.assertAlmostEqual(sales_dr - sales_cr, self.EXPECTED_SALES_DR, places=2)
+		self.assertAlmostEqual(total_debit, total_credit, places=2)
+		self.assertEqual(sales_centers, {self.COST_CENTER})
+		self.assertEqual(unbilled_centers, {self.COST_CENTER})
