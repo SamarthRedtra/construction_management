@@ -32,6 +32,8 @@ class PurchaseInvoiceOverride(CustomPurchaseInvoice):
 	def set_expense_account(self, for_validate=False):
 		super().set_expense_account(for_validate)
 		_set_legacy_fixed_asset_stock_clearing_account(self)
+		if cint(self.get("custom_is_retention_release")):
+			_force_retention_release_account(self)
 
 	def validate_with_previous_doc(self):
 		"""Allow PI project/warehouse to differ from PO (e.g. receive into another site warehouse)."""
@@ -73,6 +75,9 @@ class PurchaseInvoiceOverride(CustomPurchaseInvoice):
 
 	def get_gl_entries(self, warehouse_account=None):
 		gl_entries = super().get_gl_entries(warehouse_account)
+
+		if cint(self.get("custom_is_retention_release")):
+			return _retention_release_gl_entries(self, gl_entries)
 
 		# If project is not set, keep default ERPNext posting
 		if not self.get("project"):
@@ -569,6 +574,52 @@ def _ensure_supplier_party_on_gl_entries(doc, gl_entries):
 	return gl_entries
 
 
+def _force_retention_release_account(doc):
+	"""Post the release line to Purchase Retention Account, not an expense account."""
+	if not cint(doc.get("custom_is_retention_release")) or not doc.get("company"):
+		return
+	account = frappe.db.get_value("BOQ Settings", doc.company, "purchase_retention_account")
+	if not account:
+		return
+	for item in doc.get("items") or []:
+		if item.item_code != "RETENTION-RELEASE":
+			continue
+		item.expense_account = account
+		if frappe.get_meta(item.doctype).has_field("custom_liability_account"):
+			item.custom_liability_account = None
+
+
+def _retention_release_gl_entries(doc, gl_entries):
+	"""Dr Retention Payable, Dr VAT, Cr Accounts Payable. Skip deduction remapping."""
+	retention_account = frappe.db.get_value("BOQ Settings", doc.company, "purchase_retention_account")
+	if not retention_account:
+		frappe.throw(_("Set Purchase Retention Account in BOQ Settings for {0}.").format(doc.company))
+
+	tax_accounts = {tax.account_head for tax in (doc.get("taxes") or []) if tax.get("account_head")}
+	expense_accounts = {
+		item.expense_account
+		for item in (doc.get("items") or [])
+		if item.get("expense_account") and item.expense_account != retention_account
+	}
+	if not expense_accounts:
+		return _ensure_supplier_party_on_gl_entries(doc, gl_entries)
+
+	account_currency = (
+		frappe.get_cached_value("Account", retention_account, "account_currency") or doc.company_currency
+	)
+	for entry in gl_entries:
+		account = entry.get("account")
+		if not account or account in tax_accounts or account == retention_account:
+			continue
+		if flt(entry.get("debit")) <= 0 or account not in expense_accounts:
+			continue
+		entry["account"] = retention_account
+		if "account_currency" in entry:
+			entry["account_currency"] = account_currency
+
+	return _ensure_supplier_party_on_gl_entries(doc, gl_entries)
+
+
 def _po_progress_row_applicable(item) -> bool:
 	if not item.get("po_detail"):
 		return False
@@ -708,14 +759,24 @@ def validate(doc, method):
 	# Always ensure deduction items exist and are purchase-enabled
 	_ensure_purchase_deduction_items()
 
-	# If custom liability account is set on a row, use it for posting instead
-	# of the regular expense account (no additional GL rows are created).
-	_apply_custom_liability_account_override(doc)
+	# A release invoice posts the held amount to Retention Payable. A liability
+	# account on the header must not replace that account.
+	if not cint(doc.get("custom_is_retention_release")):
+		_apply_custom_liability_account_override(doc)
 
 	# Auto-fill blank warehouse/expense-account fields before ERPNext validates them
 	_set_default_target_warehouse(doc)
 
 	if doc.docstatus != 0:
+		return
+
+	if cint(doc.get("custom_is_retention_release")):
+		from construction_management.api.purchase_retention_release import (
+			prepare_retention_release_invoice,
+		)
+
+		prepare_retention_release_invoice(doc)
+		set_po_line_progress(doc, persist="memory")
 		return
 
 	if doc.get("custom_is_advance"):
@@ -951,6 +1012,9 @@ def apply_purchase_deductions(doc):
 	linked Purchase Order's retention/advance percentages.
 	"""
 	from construction_management.api.purchase_receipt_utils import get_purchase_billable_amounts
+
+	if cint(doc.get("custom_is_retention_release")) or cint(doc.get("custom_is_advance")):
+		return
 
 	if not doc.project:
 		return

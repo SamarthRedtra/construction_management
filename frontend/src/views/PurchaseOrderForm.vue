@@ -280,14 +280,18 @@ function guidanceNeedsPriceReason(lineIndex) {
 	)
 }
 
+// When editing a saved order the loaded rate is the baseline (fetched_rate), so an
+// unchanged rate never looks "raised" here. If the server says the line still needs a
+// reason, show the box anyway; otherwise Submit is blocked with no way to enter it.
 function showPriceChangeReason(row, lineIndex) {
-	if (!row.item_code || form.lpo_type === "Manual" || !rateNeedsCeoApproval(row)) return false
-	return guidanceNeedsPriceReason(lineIndex) || Boolean(row.rate_edited)
+	if (!row.item_code || form.lpo_type === "Manual") return false
+	if (guidanceNeedsPriceReason(lineIndex)) return true
+	return rateNeedsCeoApproval(row) && Boolean(row.rate_edited)
 }
 
 function priceChangeReasonRequired(row, lineIndex) {
-	if (!rateNeedsCeoApproval(row)) return false
-	return guidanceNeedsPriceReason(lineIndex) || Boolean(row.rate_edited)
+	if (guidanceNeedsPriceReason(lineIndex)) return true
+	return rateNeedsCeoApproval(row) && Boolean(row.rate_edited)
 }
 
 function purchaseOrderPayload() {

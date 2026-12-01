@@ -141,6 +141,43 @@ class TestPOPriceApprovals(UnitTestCase):
 		self.assertFalse(guidance["blocked"])
 		self.assertEqual(guidance["submit_action"], "submit")
 
+	@patch.object(approvals, "pending_po_only_changes", return_value=[{"item_code": "CONS-1"}])
+	@patch.object(approvals, "_po_only", return_value=True)
+	@patch.object(approvals, "_current", return_value={"rate": None, "price_list": "", "supplier": ""})
+	def test_explain_guidance_no_catalog_price_does_not_demand_reason(self, current, po_only, pending):
+		# prepare_rates() supplies "No catalog price for supplier …" itself, so Submit must not
+		# wait for a typed reason when the supplier has no catalog price at all.
+		doc = frappe._dict(
+			controlled_procurement=1,
+			custom_lpo_type="Standard",
+			docstatus=0,
+			company="MRG",
+			supplier="SUP-1",
+			transaction_date="2026-10-02",
+			custom_po_price_history="[]",
+			items=[frappe._dict(item_code="CONS-1", rate=68, description="Backing rod", custom_price_change_reason="")],
+		)
+		guidance = approvals.explain_po_price_submit_guidance(doc)
+		self.assertFalse(guidance["pending_lines"][0]["needs_price_change_reason"])
+		self.assertEqual(guidance["submit_action"], "send_for_ceo")
+
+	@patch.object(approvals, "_po_only", return_value=True)
+	@patch.object(approvals, "_current", return_value={"rate": 10, "price_list": "Standard Buying"})
+	def test_explain_guidance_increase_still_needs_reason(self, current, po_only):
+		doc = frappe._dict(
+			controlled_procurement=1,
+			custom_lpo_type="Standard",
+			docstatus=0,
+			company="MRG",
+			supplier="SUP-1",
+			transaction_date="2026-10-02",
+			custom_po_price_history="[]",
+			items=[frappe._dict(item_code="CONS-1", rate=12, description="Fuel", custom_price_change_reason="")],
+		)
+		guidance = approvals.explain_po_price_submit_guidance(doc)
+		self.assertTrue(guidance["pending_lines"][0]["needs_price_change_reason"])
+		self.assertEqual(guidance["submit_action"], "add_reasons")
+
 	@patch.object(approvals, "_po_only", return_value=False)
 	@patch.object(approvals.prices, "approved_price_write")
 	@patch.object(approvals.prices, "_price", return_value=frappe._dict(name="IP-1", price_list_rate=10, modified="m1"))

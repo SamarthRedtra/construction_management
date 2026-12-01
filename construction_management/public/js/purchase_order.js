@@ -168,16 +168,20 @@ function render_purchase_history(frm) {
 					<div style="flex: 1; min-width: 200px; border: 1px solid var(--border-color); border-radius: 8px; padding: 15px; background: var(--card-bg);">
 						<h6 style="color: var(--text-muted); margin-bottom: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;">Retention (${d.retention_pct}%)</h6>
 						<div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-							<span style="color: var(--text-muted);">Expected Total</span>
-							<strong>${fmt(d.expected_retention)}</strong>
+							<span style="color: var(--text-muted);">Opening</span>
+							<strong>${fmt(d.opening_retention)}</strong>
 						</div>
 						<div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-							<span style="color: var(--text-muted);">Deducted</span>
+							<span style="color: var(--text-muted);">Deducted on invoices</span>
 							<strong style="color: var(--orange-500);">${fmt(d.total_retention_deducted)}</strong>
 						</div>
+						<div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+							<span style="color: var(--text-muted);">Released</span>
+							<strong>${fmt(d.retention_released)}</strong>
+						</div>
 						<div style="display: flex; justify-content: space-between;">
-							<span style="color: var(--text-muted);">Balance</span>
-							<strong style="color: ${d.retention_balance > 0 ? 'var(--red-500)' : 'var(--green-600)'};">${fmt(d.retention_balance)}</strong>
+							<span style="color: var(--text-muted);">Available</span>
+							<strong style="color: ${d.retention_available > 0 ? 'var(--green-600)' : 'var(--text-color)'};">${fmt(d.retention_available)}</strong>
 						</div>
 					</div>
 				</div>`;
@@ -228,6 +232,7 @@ function render_purchase_history(frm) {
 							<th>Grand Total</th>
 							<th>Status</th>
 							<th>Advance?</th>
+							<th>Release?</th>
 						</tr>
 					</thead>
 					<tbody>`;
@@ -240,6 +245,7 @@ function render_purchase_history(frm) {
 							<td>${fmt(pi.grand_total)}</td>
 							<td>${pi.status}</td>
 							<td>${pi.custom_is_advance ? '✓' : ''}</td>
+							<td>${pi.custom_is_retention_release ? '✓' : ''}</td>
 						</tr>`;
 				}
 
@@ -247,6 +253,38 @@ function render_purchase_history(frm) {
 			}
 
 			html += `</div>`;
+
+			if (cur_frm && cur_frm.doc.name === frm.doc.name && flt(d.retention_available) > 0) {
+				frm.add_custom_button(__('Release Retention'), function () {
+					frappe.prompt(
+						[{
+							fieldname: 'amount',
+							fieldtype: 'Currency',
+							label: __('Release Amount (ex VAT)'),
+							reqd: 1,
+							default: d.retention_available,
+							description: __('Available {0}', [fmt(d.retention_available)]),
+						}],
+						function (values) {
+							frappe.call({
+								method: 'construction_management.api.purchase_retention_release.make_retention_release_invoice',
+								args: {
+									purchase_order: frm.doc.name,
+									amount: values.amount,
+								},
+								freeze: true,
+								callback(r) {
+									if (r.message) {
+										frappe.set_route('Form', 'Purchase Invoice', r.message);
+									}
+								},
+							});
+						},
+						__('Release Retention'),
+						__('Create')
+					);
+				}, __('Create'));
+			}
 
 			// Final safety check before rendering
 			if (frm.fields_dict.custom_purchase_history) {

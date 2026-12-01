@@ -34,7 +34,7 @@ def get_purchase_history(purchase_order):
 	pi_items = frappe.db.sql("""
 		SELECT
 			pi.name, pi.posting_date, pi.status, pi.net_total, pi.grand_total,
-			pi.custom_is_advance, pi.total_taxes_and_charges
+			pi.custom_is_advance, pi.custom_is_retention_release, pi.total_taxes_and_charges
 		FROM `tabPurchase Invoice` pi
 		INNER JOIN `tabPurchase Invoice Item` pii ON pii.parent = pi.name
 		WHERE pii.purchase_order = %s AND pi.docstatus = 1
@@ -44,39 +44,17 @@ def get_purchase_history(purchase_order):
 
 	total_invoice_amount = sum(flt(pi.grand_total) for pi in pi_items)
 	total_advance_invoices = sum(flt(pi.grand_total) for pi in pi_items if pi.custom_is_advance)
-	total_regular_invoices = total_invoice_amount - total_advance_invoices
+	total_release_invoices = sum(flt(pi.grand_total) for pi in pi_items if pi.custom_is_retention_release)
+	total_regular_invoices = total_invoice_amount - total_advance_invoices - total_release_invoices
 	total_tax = sum(flt(pi.total_taxes_and_charges) for pi in pi_items)
 	total_net = sum(flt(pi.net_total) for pi in pi_items)
 
-	# --- Retention from Invoices ---
-	# Deduction items don't have purchase_order set on the row itself,
-	# so find invoices linked to this PO via other items, then sum deductions
-	retention_deducted_pi = abs(flt(frappe.db.sql("""
-		SELECT COALESCE(SUM(pii.amount), 0)
-		FROM `tabPurchase Invoice Item` pii
-		INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
-		WHERE pii.item_code = 'RETENTION-DEDUCTION'
-		AND pi.docstatus = 1
-		AND pi.name IN (
-			SELECT DISTINCT parent FROM `tabPurchase Invoice Item`
-			WHERE purchase_order = %s
-		)
-	""", purchase_order)[0][0]))
+	# --- Retention held against this order ---
+	# Opening retention is the historical balance not yet on a purchase invoice.
+	from construction_management.api.purchase_retention_release import get_retention_release_balance
 
-	# --- Retention from Purchase Receipts ---
-	retention_deducted_pr = abs(flt(frappe.db.sql("""
-		SELECT COALESCE(SUM(pri.amount), 0)
-		FROM `tabPurchase Receipt Item` pri
-		INNER JOIN `tabPurchase Receipt` pr ON pr.name = pri.parent
-		WHERE pri.item_code = 'RETENTION-DEDUCTION'
-		AND pr.docstatus = 1
-		AND pr.name IN (
-			SELECT DISTINCT parent FROM `tabPurchase Receipt Item`
-			WHERE purchase_order = %s
-		)
-	""", purchase_order)[0][0]))
-
-	total_retention_deducted = retention_deducted_pi 
+	retention = get_retention_release_balance(purchase_order)
+	total_retention_deducted = retention["deducted"] 
 
 	# --- Advance deducted from Invoices ---
 	advance_deducted_pi = abs(flt(frappe.db.sql("""
@@ -94,7 +72,6 @@ def get_purchase_history(purchase_order):
 	# --- PO totals ---
 	po_grand_total = flt(po.grand_total)
 	expected_retention = flt(po_grand_total * retention_pct / 100, 2) if retention_pct else 0
-	retention_balance = expected_retention - total_retention_deducted
 
 	# Override allocated/unallocated on advance records using actual deductions
 	# since the doctype fields are not auto-updated
@@ -133,15 +110,24 @@ def get_purchase_history(purchase_order):
 		"invoices": pi_items,
 		"total_invoice_amount": total_invoice_amount,
 		"total_advance_invoices": total_advance_invoices,
+		"total_release_invoices": total_release_invoices,
 		"total_regular_invoices": total_regular_invoices,
 		"total_tax": total_tax,
 		"total_net": total_net,
-		"net_billed": total_invoice_amount - advance_deducted_pi - total_retention_deducted,
+		"net_billed": (
+			total_invoice_amount
+			- total_release_invoices
+			- advance_deducted_pi
+			- total_retention_deducted
+		),
 
 		# Retention summary
 		"expected_retention": expected_retention,
+		"opening_retention": retention["opening"],
 		"total_retention_deducted": total_retention_deducted,
-		"retention_balance": retention_balance,
+		"retention_released": retention["released"],
+		"retention_available": retention["available"],
+		"retention_balance": retention["available"],
 
 		# Advance deducted
 		"advance_deducted": advance_deducted_pi,

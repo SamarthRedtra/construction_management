@@ -319,7 +319,7 @@ function apply_pi_deduction_row_values(row, frm, amount, description) {
 
 function recalculate_purchase_deductions(frm) {
 	// Only recalculate if the document is in draft and not an advance invoice
-	if (frm.doc.docstatus !== 0 || frm.doc.custom_is_advance) {
+	if (frm.doc.docstatus !== 0 || frm.doc.custom_is_advance || cint(frm.doc.custom_is_retention_release)) {
 		return;
 	}
 

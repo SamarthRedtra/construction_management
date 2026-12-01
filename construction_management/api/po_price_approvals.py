@@ -316,7 +316,10 @@ def explain_po_price_submit_guidance(doc) -> dict:
 				"rate": flt(item.rate),
 				"issue": issue,
 				"detail": detail,
-				"needs_price_change_reason": not (item.get("custom_price_change_reason") or "").strip(),
+				# With no catalog price, prepare_rates() fills the reason itself
+				# ("No catalog price for supplier …"), so only real increases need a typed reason.
+				"needs_price_change_reason": catalog_rate is not None
+				and not (item.get("custom_price_change_reason") or "").strip(),
 			}
 		)
 
