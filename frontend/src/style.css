@@ -179,6 +179,17 @@ tr.cp-line-highlight > td { background: color-mix(in srgb, var(--warning) 18%, v
 .cp-options button:hover, .cp-options button.highlighted { background: var(--surface-2); }
 .cp-options strong { display: block; font-weight: 500; }
 .cp-options small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-option-row { display: flex; align-items: flex-start; gap: 10px; }
+.cp-option-check { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--brand); pointer-events: none; }
+.cp-option-text { flex: 1; min-width: 0; }
+.cp-options button.selected { background: var(--brand-soft); }
+.cp-multi-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; height: auto; min-height: 40px; padding-top: 4px; padding-bottom: 4px; cursor: text; }
+.cp-multi-box:focus-within { outline: 2px solid color-mix(in srgb, var(--brand) 35%, transparent); outline-offset: 0; border-color: var(--brand); }
+.cp-multi-input { flex: 1 1 80px; min-width: 80px; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; padding: 4px 2px; }
+.cp-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; line-height: 18px; }
+.cp-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-chip button { flex: none; border: 0; background: none; padding: 0 4px; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
+.cp-chip button:hover { color: var(--danger); }
 
 /* layout helpers */
 .cp-grid-2, .cp-grid-3 { display: grid; gap: 16px 24px; }

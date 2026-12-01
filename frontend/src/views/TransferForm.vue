@@ -108,6 +108,9 @@ onMounted(async () => {
 						</template>
 					</tbody>
 				</table>
+				<div class="cp-table-footer-actions">
+					<button type="button" class="cp-link" @click="addRow">+ Add item</button>
+				</div>
 			</div>
 			<p class="cp-hint">Controlled Stockable and Consumable items can be transferred. Available now is the current physical balance in the From warehouse; stock is checked again on submission.</p>
 			<p v-if="stockError" class="cp-hint cp-warn">Could not preview stock: {{ stockError }}</p>

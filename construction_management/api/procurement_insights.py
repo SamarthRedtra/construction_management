@@ -1,6 +1,7 @@
 """Company-scoped stock movement reports for the Procurement workspace."""
 
 import csv
+import json
 from io import StringIO
 from urllib.parse import quote
 
@@ -229,9 +230,31 @@ def get_insight_projects() -> dict:
 	return {"rows": frappe.get_all("Project", filters={"company": company}, fields=["name", "project_name"], order_by="name desc", limit_page_length=0)}
 
 
-def _ledger_scope(receipt: str, project: str, item_code: str, warehouse: str, from_date: str, to_date: str) -> tuple[str, str, dict]:
-	"""Apply the same document, role, and company checks to screen and export."""
+def _filter_values(value) -> list[str]:
+	"""Accept one value, a list, or a JSON-encoded list (multi-select filters sent over GET)."""
+	if not value:
+		return []
+	if isinstance(value, str):
+		text = value.strip()
+		if text.startswith("["):
+			try:
+				value = json.loads(text)
+			except ValueError:
+				frappe.throw(_("Invalid filter value."))
+		else:
+			value = [text]
+	if not isinstance(value, (list, tuple)):
+		frappe.throw(_("Invalid filter value."))
+	return list(dict.fromkeys(str(entry).strip() for entry in value if str(entry or "").strip()))
+
+
+def _ledger_scope(receipt: str, project: str, item_code, warehouse, from_date: str, to_date: str) -> tuple[str, str, dict]:
+	"""Apply the same document, role, and company checks to screen and export.
+
+	item_code and warehouse accept a single value or a list (multi-select)."""
 	company = _company()
+	item_codes = _filter_values(item_code)
+	warehouses = _filter_values(warehouse)
 	if receipt:
 		grn = _controlled_doc("Purchase Receipt", receipt)
 		if grn.company != company:
@@ -240,7 +263,7 @@ def _ledger_scope(receipt: str, project: str, item_code: str, warehouse: str, fr
 		_require(LEDGER_ROLES)
 	if project and frappe.db.get_value("Project", project, "company") != company:
 		frappe.throw(_("Project does not belong to the active company."), frappe.PermissionError)
-	if warehouse and frappe.db.get_value("Warehouse", warehouse, "company") != company:
+	if warehouses and len(set(frappe.get_all("Warehouse", filters={"name": ["in", warehouses], "company": company}, pluck="name"))) != len(warehouses):
 		frappe.throw(_("Warehouse does not belong to the active company."), frappe.PermissionError)
 	conditions = ["sle.company = %(company)s", "sle.is_cancelled = 0", CATALOG_ITEM_SQL]
 	params = {"company": company, "selected_project": project or ""}
@@ -251,15 +274,19 @@ def _ledger_scope(receipt: str, project: str, item_code: str, warehouse: str, fr
 		else:
 			conditions.append("sle.warehouse in %(project_warehouses)s")
 			params["project_warehouses"] = project_warehouses
-	filter_values = {"project": project, "item_code": item_code, "warehouse": warehouse, "from_date": from_date, "to_date": to_date}
-	for key, column in (("project", "coalesce(nullif(sle.project, ''), nullif(wh.custom_project, ''))"), ("item_code", "sle.item_code"), ("warehouse", "sle.warehouse"), ("from_date", "sle.posting_date"), ("to_date", "sle.posting_date")):
-		value = filter_values[key]
-		if value:
-			if key == "project":
-				continue  # linked warehouse scope above is authoritative, including Project.site_location
-			operator = ">=" if key == "from_date" else "<=" if key == "to_date" else "="
-			conditions.append(f"{column} {operator} %({key})s")
-			params[key] = value
+	# Project: the linked warehouse scope above is authoritative, including Project.site_location.
+	if item_codes:
+		conditions.append("sle.item_code in %(item_codes)s")
+		params["item_codes"] = item_codes
+	if warehouses:
+		conditions.append("sle.warehouse in %(warehouses)s")
+		params["warehouses"] = warehouses
+	if from_date:
+		conditions.append("sle.posting_date >= %(from_date)s")
+		params["from_date"] = from_date
+	if to_date:
+		conditions.append("sle.posting_date <= %(to_date)s")
+		params["to_date"] = to_date
 	if receipt:
 		conditions.append("sle.voucher_type = 'Purchase Receipt' and sle.voucher_no = %(receipt)s")
 		params["receipt"] = receipt
@@ -268,11 +295,12 @@ def _ledger_scope(receipt: str, project: str, item_code: str, warehouse: str, fr
 
 def _ledger_rows(where: str, params: dict, limit: int, start: int = 0) -> list[dict]:
 	rows = frappe.db.sql(f"""select sle.name, sle.posting_date, sle.posting_time, sle.item_code,
-		sle.warehouse, coalesce(nullif(%(selected_project)s, ''), nullif(sle.project, ''), nullif(wh.custom_project, '')) as project,
+		item.item_name, item.item_group, sle.warehouse, coalesce(nullif(%(selected_project)s, ''), nullif(sle.project, ''), nullif(wh.custom_project, '')) as project,
 		{QTY_CHANGE_SQL} as actual_qty, sle.qty_after_transaction,
 		sle.stock_value_difference as movement_value, sle.stock_value as valuation_balance,
 		sle.voucher_type, sle.voucher_no
-		from `tabStock Ledger Entry` sle join `tabWarehouse` wh on wh.name = sle.warehouse where {where}
+		from `tabStock Ledger Entry` sle join `tabWarehouse` wh on wh.name = sle.warehouse
+		left join `tabItem` item on item.name = sle.item_code where {where}
 		order by sle.posting_date desc, sle.posting_time desc, sle.creation desc
 		limit %(limit)s offset %(start)s""", {**params, "limit": limit, "start": start}, as_dict=True)
 	for row in rows:
@@ -321,7 +349,7 @@ def get_stock_ledger_options(field: str, search: str = "", receipt: str = "") ->
 
 
 @frappe.whitelist(methods=["GET"])
-def get_stock_ledger(receipt: str = "", project: str = "", item_code: str = "", warehouse: str = "", from_date: str = "", to_date: str = "", start: int = 0) -> dict:
+def get_stock_ledger(receipt: str = "", project: str = "", item_code: str | list | None = None, warehouse: str | list | None = None, from_date: str = "", to_date: str = "", start: int = 0) -> dict:
 	"""GRN viewers see only that voucher; unrestricted ledger search requires ledger access."""
 	company, where, params = _ledger_scope(receipt, project, item_code, warehouse, from_date, to_date)
 	page_length = 100
@@ -365,7 +393,7 @@ def get_project_warehouses(project: str) -> dict:
 
 
 @frappe.whitelist(methods=["GET"])
-def get_stock_balance(project: str = "", item_code: str = "", warehouse: str = "", from_date: str = "", to_date: str = "") -> dict:
+def get_stock_balance(project: str = "", item_code: str | list | None = None, warehouse: str | list | None = None, from_date: str = "", to_date: str = "") -> dict:
 	"""Aggregate ERPNext valuation movements for the same project/warehouse scope as the ledger."""
 	company, where, params = _ledger_scope("", project, item_code, warehouse, "", to_date)
 	period_where = "sle.posting_date <= %(to_date)s" if to_date else "1 = 1"
@@ -373,7 +401,7 @@ def get_stock_balance(project: str = "", item_code: str = "", warehouse: str = "
 	movement_where = "sle.posting_date >= %(from_date)s" if from_date else "1 = 1"
 	if to_date:
 		movement_where += " and sle.posting_date <= %(to_date)s"
-	rows = frappe.db.sql(f"""select m.item_code, max(item.item_name) as item_name, max(item.stock_uom) as stock_uom,
+	rows = frappe.db.sql(f"""select m.item_code, max(item.item_name) as item_name, max(item.item_group) as item_group, max(item.stock_uom) as stock_uom,
 		sum(case when m.is_opening then m.qty else 0 end) as opening_qty,
 		sum(case when m.is_opening then m.value else 0 end) as opening_value,
 		sum(case when m.is_movement and m.qty > 0 then m.qty else 0 end) as in_qty,
@@ -396,14 +424,14 @@ def get_stock_balance(project: str = "", item_code: str = "", warehouse: str = "
 
 
 @frappe.whitelist(methods=["GET"])
-def export_stock_balance(project: str = "", item_code: str = "", warehouse: str = "", from_date: str = "", to_date: str = "") -> None:
+def export_stock_balance(project: str = "", item_code: str | list | None = None, warehouse: str | list | None = None, from_date: str = "", to_date: str = "") -> None:
 	"""Export exactly the aggregate rows shown by the Procurement Stock Balance screen."""
 	report = get_stock_balance(project, item_code, warehouse, from_date, to_date)
 	output = StringIO()
 	writer = csv.writer(output)
-	writer.writerow(["Company", "Project", "Item Code", "Item Name", "UOM", "Opening Qty", "Opening Value", "In Qty", "In Value", "Out Qty", "Out Value", "Balance Qty", "Balance Value"])
+	writer.writerow(["Company", "Project", "Item Code", "Item Name", "Item Group", "UOM", "Opening Qty", "Opening Value", "In Qty", "In Value", "Out Qty", "Out Value", "Balance Qty", "Balance Value"])
 	for row in report["rows"]:
-		writer.writerow([_csv_text(report["company"]), _csv_text(report["project"]), _csv_text(row.item_code), _csv_text(row.item_name), _csv_text(row.stock_uom),
+		writer.writerow([_csv_text(report["company"]), _csv_text(report["project"]), _csv_text(row.item_code), _csv_text(row.item_name), _csv_text(row.item_group), _csv_text(row.stock_uom),
 			flt(row.opening_qty), flt(row.opening_value), flt(row.in_qty), flt(row.in_value), flt(row.out_qty), flt(row.out_value), flt(row.balance_qty), flt(row.balance_value)])
 	frappe.response["filename"] = f"stock-balance-{frappe.utils.today()}.csv"
 	frappe.response["filecontent"] = "\ufeff" + output.getvalue()
@@ -416,7 +444,7 @@ def _csv_text(value) -> str:
 
 
 @frappe.whitelist(methods=["GET"])
-def export_stock_ledger(receipt: str = "", project: str = "", item_code: str = "", warehouse: str = "", from_date: str = "", to_date: str = "") -> None:
+def export_stock_ledger(receipt: str = "", project: str = "", item_code: str | list | None = None, warehouse: str | list | None = None, from_date: str = "", to_date: str = "") -> None:
 	"""Download all matching ledger rows (up to 50,000) with screen-equivalent access checks."""
 	company, where, params = _ledger_scope(receipt, project, item_code, warehouse, from_date, to_date)
 	rows = _ledger_rows(where, params, 50001)
@@ -424,10 +452,10 @@ def export_stock_ledger(receipt: str = "", project: str = "", item_code: str = "
 		frappe.throw(_("More than 50,000 ledger entries match. Narrow the filters before exporting."))
 	output = StringIO()
 	writer = csv.writer(output)
-	writer.writerow(["Company", "Posting Date", "Posting Time", "Item Code", "Warehouse", "Project", "Voucher Type", "Voucher No", "In Qty", "Out Qty", "Movement Value", "Balance Qty", "Valuation Balance"])
+	writer.writerow(["Company", "Posting Date", "Posting Time", "Item Code", "Item Name", "Item Group", "Warehouse", "Project", "Voucher Type", "Voucher No", "In Qty", "Out Qty", "Movement Value", "Balance Qty", "Valuation Balance"])
 	for row in rows:
 		writer.writerow([_csv_text(company), row.posting_date, row.posting_time, _csv_text(row.item_code),
-			_csv_text(row.warehouse), _csv_text(row.project), _csv_text(row.voucher_type), _csv_text(row.voucher_no),
+			_csv_text(row.item_name), _csv_text(row.item_group), _csv_text(row.warehouse), _csv_text(row.project), _csv_text(row.voucher_type), _csv_text(row.voucher_no),
 			flt(row.in_qty), flt(row.out_qty), flt(row.movement_value), flt(row.qty_after_transaction), flt(row.valuation_balance)])
 	frappe.response["filename"] = f"stock-ledger-{frappe.utils.today()}.csv"
 	frappe.response["filecontent"] = "\ufeff" + output.getvalue()

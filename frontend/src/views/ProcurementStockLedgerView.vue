@@ -12,7 +12,7 @@ const PAGE_SIZE = 100
 
 const route = useRoute()
 const receipt = computed(() => String(route.query.receipt || ""))
-const filters = reactive({ project: String(route.query.project || ""), item_code: "", warehouse: "", from_date: "", to_date: "" })
+const filters = reactive({ project: String(route.query.project || ""), item_code: [], warehouse: [], from_date: "", to_date: "" })
 const rows = ref([])
 const company = ref("")
 const loading = ref(false)
@@ -51,7 +51,10 @@ async function exportCsv() {
 	exporting.value = true
 	try {
 		const query = new URLSearchParams()
-		for (const [key, value] of Object.entries({ receipt: receipt.value, ...filters })) if (value) query.set(key, value)
+		for (const [key, value] of Object.entries({ receipt: receipt.value, ...filters })) {
+			if (Array.isArray(value)) { if (value.length) query.set(key, JSON.stringify(value)) }
+			else if (value) query.set(key, value)
+		}
 		const response = await fetch(`/api/method/construction_management.api.procurement_insights.export_stock_ledger?${query}`, { credentials: "same-origin" })
 		if (!response.ok) {
 			const payload = await response.json().catch(() => ({}))
@@ -78,17 +81,18 @@ onMounted(() => load())
 	</PageHeader>
 	<section class="cp-section"><div class="cp-grid-3">
 		<LedgerFilterSelect v-if="!receipt" v-model="filters.project" field="project" label="Project" />
-		<LedgerFilterSelect v-model="filters.item_code" field="item_code" label="Item code" :receipt="receipt" />
-		<LedgerFilterSelect v-model="filters.warehouse" field="warehouse" label="Warehouse" :receipt="receipt" />
+		<LedgerFilterSelect v-model="filters.item_code" field="item_code" label="Items" :receipt="receipt" multiple />
+		<LedgerFilterSelect v-model="filters.warehouse" field="warehouse" label="Warehouses" :receipt="receipt" multiple />
 		<label class="cp-field"><span>From date</span><input v-model="filters.from_date" type="date" class="cp-input" /></label>
 		<label class="cp-field"><span>To date</span><input v-model="filters.to_date" type="date" class="cp-input" /></label>
 	</div><p v-if="filters.project" class="cp-hint">Project scope: {{ resolvedWarehouses.length ? resolvedWarehouses.map((row) => row.label).join(', ') : 'no active linked warehouses' }}. Warehouse is an optional drill-down.</p><button class="cp-btn brand" :disabled="loading" @click="resetToFirstPage">Apply filters</button></section>
 	<div class="cp-card"><table class="cp-table">
-		<thead><tr><th>Date</th><th>Item</th><th>Warehouse</th><th>Project</th><th>Voucher</th><th class="num">In</th><th class="num">Out</th><th class="num">Movement value</th><th class="num">Balance qty</th><th class="num">Balance value</th></tr></thead>
+		<thead><tr><th>Date</th><th>Item</th><th>Item group</th><th>Warehouse</th><th>Project</th><th>Voucher</th><th class="num">In</th><th class="num">Out</th><th class="num">Movement value</th><th class="num">Balance qty</th><th class="num">Balance value</th></tr></thead>
 		<tbody>
 			<tr v-for="row in rows" :key="row.name">
 				<td>{{ formatDate(row.posting_date) }}</td>
-				<td>{{ row.item_code }}</td>
+				<td>{{ row.item_name || row.item_code }}<small v-if="row.item_name && row.item_name !== row.item_code">{{ row.item_code }}</small></td>
+				<td>{{ row.item_group || '—' }}</td>
 				<td>{{ row.warehouse }}</td>
 				<td>{{ row.project || '—' }}</td>
 				<td>
@@ -108,7 +112,7 @@ onMounted(() => load())
 				<td class="num">{{ formatNumber(row.qty_after_transaction) }}</td>
 				<td class="num">{{ formatNumber(row.valuation_balance) }}</td>
 			</tr>
-			<tr v-if="!loading && !rows.length"><td colspan="10" class="cp-muted">No stock-ledger entries match these filters.</td></tr>
+			<tr v-if="!loading && !rows.length"><td colspan="11" class="cp-muted">No stock-ledger entries match these filters.</td></tr>
 		</tbody>
 	</table>
 	<PaginationBar v-model:page="page" :page-size="PAGE_SIZE" :total="total" :loading="loading" />

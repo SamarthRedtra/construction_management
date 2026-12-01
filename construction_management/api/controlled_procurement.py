@@ -1520,7 +1520,7 @@ def update_purchase_order(name: str, data: str | dict) -> dict:
 	doc.flags.controlled_procurement_api = True
 	doc.save()
 	po_price_approvals.apply_catalog_decreases_from_rows(
-		doc, doc.company, data.get("supplier"), data.get("order_date") or doc.transaction_date, items, doc,
+		doc, doc.company, data.get("supplier"), data.get("order_date") or doc.transaction_date, items,
 		lpo_type=data.get("lpo_type") or "Standard", defer_po_only=True,
 	)
 	po_price_approvals.stage(doc, price_changes)
@@ -3618,6 +3618,24 @@ def _materialize_catalog_request(doc) -> None:
 		frappe.flags.controlled_catalog_price_source = previous_source
 
 
+def _catalog_item_stock_flags(item_code, item_type, asset_category=None) -> dict:
+	"""ERPNext stock flags for a catalog type.
+
+	An Asset row stays a stock item when stock ledger entries already exist.
+	Flipping is_fixed_asset on would be rejected by Item.validate_fixed_asset.
+	"""
+	if item_type in STOCK_TYPES:
+		return {"is_stock_item": 1, "is_fixed_asset": 0, "asset_category": None}
+	if item_type == ASSET:
+		has_ledger = bool(item_code) and frappe.db.exists(
+			"Stock Ledger Entry", {"item_code": item_code, "is_cancelled": 0}
+		)
+		if has_ledger:
+			return {"is_stock_item": 1, "is_fixed_asset": 0, "asset_category": None}
+		return {"is_stock_item": 0, "is_fixed_asset": 1, "asset_category": asset_category or None}
+	return {"is_stock_item": 0, "is_fixed_asset": 0, "asset_category": None}
+
+
 def _materialize_catalog_request_items(doc) -> None:
 	materialized = {}
 	for row in doc.items:
@@ -3656,13 +3674,11 @@ def _materialize_catalog_request_items(doc) -> None:
 			"controlled_catalog_source": "Workbook Import" if doc.source == "Workbook Import" else "Manual Request",
 			"controlled_catalog_version": doc.name,
 		})
-		if row.item_type in STOCK_TYPES:
-			item.update({"is_stock_item": 1, "is_fixed_asset": 0, "asset_category": None})
-		elif row.item_type == ASSET:
-			item.update({"is_stock_item": 0, "is_fixed_asset": 1, "asset_category": row.asset_category or None})
-		else:
+		item.update(_catalog_item_stock_flags(
+			None if item.is_new() else item.name, row.item_type, row.asset_category
+		))
+		if row.item_type not in STOCK_TYPES and row.item_type != ASSET:
 			# Service items stay company-agnostic; expense account lives in Item Defaults per company.
-			item.update({"is_stock_item": 0, "is_fixed_asset": 0, "asset_category": None})
 			_set_item_expense_account(item, doc.company, row.expense_account or frappe.db.get_value("Company", doc.company, "controlled_service_expense_account"))
 		item.flags.controlled_procurement_api = True
 		if item.is_new():

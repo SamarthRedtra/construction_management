@@ -258,7 +258,7 @@ function toggleLineAllocation(row) {
 }
 
 function rateNeedsCeoApproval(row) {
-	if (row.fetched_rate == null) return row.rate_edited && Number(row.rate) > 0
+	if (row.fetched_rate == null || row.fetched_rate === "") return false
 	return Number(row.rate) > Number(row.fetched_rate) + 1e-6
 }
 
@@ -281,13 +281,13 @@ function guidanceNeedsPriceReason(lineIndex) {
 }
 
 function showPriceChangeReason(row, lineIndex) {
-	if (!row.item_code || form.lpo_type === "Manual") return false
-	if (guidanceNeedsPriceReason(lineIndex)) return true
-	return Boolean(row.rate_edited && rateNeedsCeoApproval(row))
+	if (!row.item_code || form.lpo_type === "Manual" || !rateNeedsCeoApproval(row)) return false
+	return guidanceNeedsPriceReason(lineIndex) || Boolean(row.rate_edited)
 }
 
 function priceChangeReasonRequired(row, lineIndex) {
-	return guidanceNeedsPriceReason(lineIndex) || (row.rate_edited && rateNeedsCeoApproval(row))
+	if (!rateNeedsCeoApproval(row)) return false
+	return guidanceNeedsPriceReason(lineIndex) || Boolean(row.rate_edited)
 }
 
 function purchaseOrderPayload() {

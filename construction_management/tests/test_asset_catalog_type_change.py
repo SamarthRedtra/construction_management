@@ -75,3 +75,15 @@ class TestAssetCatalogTypeChange(UnitTestCase):
 		self.assertIsNone(
 			catalog.catalog_item_type_change_blocked("ITEM-OK", catalog.ASSET, "Consumable")
 		)
+
+	@patch("construction_management.api.controlled_procurement.frappe.db.exists")
+	def test_asset_with_stock_ledger_stays_a_stock_item(self, exists):
+		exists.return_value = True
+		flags = catalog._catalog_item_stock_flags("FIRE EXTINGUISHER DCP 6KG", catalog.ASSET, "Plant")
+		self.assertEqual(flags, {"is_stock_item": 1, "is_fixed_asset": 0, "asset_category": None})
+
+	@patch("construction_management.api.controlled_procurement.frappe.db.exists", return_value=False)
+	def test_asset_without_stock_ledger_becomes_fixed_asset(self, exists):
+		flags = catalog._catalog_item_stock_flags("NEW-ASSET", catalog.ASSET, "Plant")
+		self.assertEqual(flags, {"is_stock_item": 0, "is_fixed_asset": 1, "asset_category": "Plant"})
+		exists.assert_called_once()

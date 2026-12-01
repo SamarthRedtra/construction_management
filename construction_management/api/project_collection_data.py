@@ -340,13 +340,21 @@ def _get_invoice_sales_order_allocations(
 		if not invoice_weights:
 			continue
 
-		allocated_totals = _allocate_invoice_total(flt(invoice.grand_total), invoice_weights)
+		# Credit notes carry negative totals: weight by magnitude so the full (negative)
+		# grand_total still lands on the linked Sales Order. Zero-weight orders get no
+		# allocation and are skipped instead of raising KeyError.
+		allocated_totals = _allocate_invoice_total(
+			flt(invoice.grand_total),
+			{order: abs(flt(weight)) for order, weight in invoice_weights.items()},
+		)
+		if not allocated_totals:
+			continue
 		result[invoice_name] = {
 			sales_order: {
-				"linked_net_amount": linked_net,
-				"allocated_grand_total": allocated_totals[sales_order],
+				"linked_net_amount": invoice_weights[sales_order],
+				"allocated_grand_total": allocated_total,
 			}
-			for sales_order, linked_net in invoice_weights.items()
+			for sales_order, allocated_total in allocated_totals.items()
 		}
 	return result
 

@@ -1116,13 +1116,17 @@ class TestControlledProcurement(UnitTestCase):
 			patch(f"{module}._payment_terms_template", return_value=None), \
 			patch(f"{module}.frappe.db.get_value", return_value=None), \
 			patch("construction_management.api.po_price_approvals.prepare_rates", return_value=[]) as prepare_rates, \
-			patch("construction_management.api.po_price_approvals.stage"):
-			controlled_procurement.update_purchase_order("PO-1", {"supplier": "SUP", "items": items})
+			patch("construction_management.api.po_price_approvals.stage"), \
+			patch("construction_management.api.po_price_approvals.apply_catalog_decreases_from_rows") as apply_decreases:
+			controlled_procurement.update_purchase_order("PO-1", {"supplier": "SUP", "lpo_type": "Open", "items": items})
 
 		self.assertEqual([row["docname"] for row in validate_suppliers.call_args.args[1]], [None, "ROW-C"])
 		self.assertEqual([row["docname"] for row in prepare_rates.call_args.args[3]], [None, "ROW-C"])
 		self.assertEqual([(row.name, row.item_code) for row in doc.items], [(None, "ITEM-B"), ("ROW-C", "ITEM-C")])
 		doc.save.assert_called_once()
+		self.assertEqual(apply_decreases.call_args.kwargs["lpo_type"], "Open")
+		self.assertTrue(apply_decreases.call_args.kwargs["defer_po_only"])
+		self.assertNotIn("previous", apply_decreases.call_args.kwargs)
 
 	def test_update_purchase_receipt_resets_received_qty_to_edited_qty(self):
 		original = MagicMock(purchase_order="PO-1", purchase_order_item="POI-1", received_qty=4, rejected_qty=0)
