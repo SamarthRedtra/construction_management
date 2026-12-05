@@ -163,10 +163,11 @@ class TestProcurementRevisions(UnitTestCase):
 		doc = frappe._dict(doctype="Purchase Order", company="MRG")
 		self.assertFalse(procurement._eligible_tag_user(doc, "disabled@example.com"))
 
+	@patch("construction_management.api.controlled_procurement._validate_transfer_stock")
 	@patch("construction_management.api.controlled_procurement._validate_allocation")
 	@patch("construction_management.api.controlled_procurement._validate_transfer_warehouses")
 	@patch("construction_management.api.controlled_procurement._catalog_item")
-	def test_transfer_validation_does_not_require_boq(self, catalog_item, validate_warehouses, validate_allocation):
+	def test_transfer_validation_does_not_require_boq(self, catalog_item, validate_warehouses, validate_allocation, validate_stock):
 		catalog_item.return_value = frappe._dict(controlled_item_type="Stockable", is_stock_item=1, stock_uom="Tonne")
 		row = frappe._dict(item_code="ITEM-1", uom="Tonne", stock_uom="Tonne", s_warehouse="From", t_warehouse="To")
 		doc = MagicMock()
@@ -180,6 +181,7 @@ class TestProcurementRevisions(UnitTestCase):
 		doc.is_new.return_value = False
 		procurement.validate_transaction(doc)
 		validate_warehouses.assert_called_once_with("MRG", "From", "To")
+		validate_stock.assert_called_once_with(doc)
 		validate_allocation.assert_not_called()
 
 	@patch("construction_management.api.controlled_procurement.frappe.db.exists", return_value=True)

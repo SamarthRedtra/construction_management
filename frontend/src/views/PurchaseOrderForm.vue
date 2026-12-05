@@ -19,7 +19,7 @@ const route = useRoute()
 const props = defineProps({ name: { type: String, default: "" } })
 const editing = computed(() => Boolean(props.name))
 const duplicateSource = computed(() => (editing.value ? "" : String(route.query.duplicate || "")))
-const form = reactive({ company: session.context.default_company || "", supplier: "", order_date: today(), required_by: today(), lpo_type: !editing.value && route.query.lpo_type === "Open" ? "Open" : "Standard", warehouse: "", contact_person: "", payment_terms_template: "", tc_name: "", terms: "", taxes_and_charges: null, apply_discount_on: "Net Total", additional_discount_percentage: 0, discount_amount: 0, project: "", bill_no: "", boq_item: "", items: [] })
+const form = reactive({ company: session.context.default_company || "", supplier: "", order_date: today(), required_by: today(), lpo_type: !editing.value && route.query.lpo_type === "Open" ? "Open" : "Standard", warehouse: "", contact_person: "", delivery_contact_name: session.context.default_delivery_contact?.name || "", delivery_contact_phone: session.context.default_delivery_contact?.phone || "", payment_terms_template: "", tc_name: "", terms: "", taxes_and_charges: null, apply_discount_on: "Net Total", additional_discount_percentage: 0, discount_amount: 0, project: "", bill_no: "", boq_item: "", items: [] })
 const saving = ref(false)
 const createdOrderName = ref("")
 const priceApprovalStatus = ref("")
@@ -374,6 +374,7 @@ async function hydrateDuplicate(source) {
 		Object.assign(form, {
 			supplier: doc.supplier, lpo_type: doc.custom_lpo_type || "Standard", warehouse: doc.set_warehouse || "",
 			contact_person: doc.contact_person || "", payment_terms_template: doc.payment_terms_template || "", tc_name: doc.tc_name || "", terms: doc.terms || "",
+			...(doc.delivery_contact_name || doc.delivery_contact_phone ? { delivery_contact_name: doc.delivery_contact_name || "", delivery_contact_phone: doc.delivery_contact_phone || "" } : {}),
 			taxes_and_charges: doc.taxes_and_charges || null, apply_discount_on: doc.apply_discount_on || "Net Total", additional_discount_percentage: doc.additional_discount_percentage || 0, discount_amount: doc.additional_discount_percentage ? 0 : doc.discount_amount || 0,
 			project: doc.project || "", bill_no: doc.bill_no || "", boq_item: doc.boq_item || "",
 			items: (doc.items || []).map((row) => ({ item_code: row.item_code, item_name: row.item_name, controlled_item_type: row.controlled_item_type || "",
@@ -414,6 +415,7 @@ onMounted(async () => {
 			company: doc.company, supplier: doc.supplier, order_date: doc.transaction_date,
 			required_by: doc.schedule_date, lpo_type: doc.custom_lpo_type || (doc.custom_is_provisional_po ? "Open" : "Standard"),
 			warehouse: doc.set_warehouse || "",
+			delivery_contact_name: doc.custom_delivery_contact_name || "", delivery_contact_phone: doc.custom_delivery_contact_phone || "",
 			contact_person: doc.contact_person || "", payment_terms_template: doc.payment_terms_template || "", tc_name: doc.tc_name || "", terms: doc.terms || "",
 			taxes_and_charges: doc.taxes_and_charges || null, apply_discount_on: doc.apply_discount_on || "Net Total", additional_discount_percentage: doc.additional_discount_percentage || 0, discount_amount: doc.additional_discount_percentage ? 0 : doc.discount_amount || 0, project: doc.project || "", bill_no: doc.bill_no || "", boq_item: doc.boq_item || "",
 			items: (doc.items || []).map((row) => ({ docname: row.name, item_code: row.item_code, item_name: row.item_name, controlled_item_type: row.controlled_item_type,
@@ -534,6 +536,11 @@ onMounted(async () => {
 					</div>
 					<button type="button" class="cp-btn sm" @click="contactDialog = selectedContact">Edit</button>
 				</div>
+			</div>
+			<div class="cp-grid-3">
+				<label class="cp-field"><span>Delivery contact (our side)</span><input v-model="form.delivery_contact_name" class="cp-input" maxlength="140" placeholder="e.g. Mr. Shayan Azeem" /></label>
+				<label class="cp-field"><span>Delivery contact phone</span><input v-model="form.delivery_contact_phone" class="cp-input" maxlength="140" placeholder="e.g. 0566284045" /></label>
+				<small class="cp-hint">Printed on the LPO as the site contact for the supplier's delivery. Leave blank to omit.</small>
 			</div>
 			<AllocationFields :boq-optional="session.context.boq_allocation_mode === 'project_only'" :model-value="{ project: form.project, bill_no: form.bill_no, boq_item: form.boq_item }" @update:model-value="Object.assign(form, $event)" />
 			<p v-if="session.context.boq_allocation_mode === 'project_only'" class="cp-hint">For {{ session.context.default_company }}, Project is required; Bill No and BOQ Item are optional.</p>

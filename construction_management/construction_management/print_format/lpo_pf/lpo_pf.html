@@ -176,9 +176,9 @@
   <b>Job Id :</b> {{ doc.set_warehouse or "-" }}<br>
   
 
-  {% if l.show_mrg_delivery_contact %}
-    <b>Delivery Contact :</b> Mr. Shayan Azeem <br>
-    <b>Phone Contact :</b> 0566284045 <br>
+  {% if l.show_delivery_contact %}
+    {% if l.delivery_contact_name %}<b>Delivery Contact :</b> {{ l.delivery_contact_name }} <br>{% endif %}
+    {% if l.delivery_contact_phone %}<b>Phone Contact :</b> {{ l.delivery_contact_phone }} <br>{% endif %}
   {% endif %}
 
   {% if doc.shipping_address_display %}

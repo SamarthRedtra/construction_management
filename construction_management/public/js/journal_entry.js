@@ -19,5 +19,17 @@ frappe.ui.form.on('Journal Entry', {
 			construction_management.dimension_utils.setup_accounting_dimension_filters(frm);
 			construction_management.dimension_utils.setup_child_table_dimension_filters(frm, 'accounts');
 		}
+		unlock_reversal_reference_fields(frm);
 	}
 });
+
+// ERPNext locks every field of a draft Reverse Journal Entry except the posting date and remark
+// (erpnext.journal_entry.lock_reversal_entry). Accounts still need to enter the bank reference
+// of the reversal, so Reference Number and Reference Date stay editable. This script loads after
+// ERPNext's, so its refresh runs after the lock.
+function unlock_reversal_reference_fields(frm) {
+	if (!frm.doc.reversal_of || frm.doc.docstatus !== 0) return;
+	['cheque_no', 'cheque_date'].forEach((fieldname) => {
+		if (frm.fields_dict[fieldname]) frm.set_df_property(fieldname, 'read_only', 0);
+	});
+}

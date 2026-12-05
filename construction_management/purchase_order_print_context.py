@@ -20,6 +20,40 @@ LPO_TYPE_LABELS = {
 
 DEFAULT_MRG_TRN = "100054873300003"
 
+# Pre-filled on new non-SKADA LPOs; the user can change or clear it per LPO.
+DEFAULT_DELIVERY_CONTACT_NAME = "Mr. Shayan Azeem"
+DEFAULT_DELIVERY_CONTACT_PHONE = "0566284045"
+
+
+def is_skada_lpo_company(company: str | None) -> bool:
+	return (company or "").strip().upper() == "SKADA CONSTRUCTION L.L.C"
+
+
+def default_delivery_contact(company: str | None) -> dict:
+	"""Our-side delivery contact suggested for a new LPO of this company."""
+	if not company or is_skada_lpo_company(company):
+		return {"name": "", "phone": ""}
+	return {"name": DEFAULT_DELIVERY_CONTACT_NAME, "phone": DEFAULT_DELIVERY_CONTACT_PHONE}
+
+
+def set_default_delivery_contact(doc, method=None):
+	"""Desk-created LPOs get the company default; the Controlled Catalog form sends its own value."""
+	if doc.flags.get("controlled_procurement_api"):
+		return
+	if doc.get("custom_delivery_contact_name") or doc.get("custom_delivery_contact_phone"):
+		return
+	default = default_delivery_contact(doc.get("company"))
+	doc.custom_delivery_contact_name = default["name"] or None
+	doc.custom_delivery_contact_phone = default["phone"] or None
+
+
+def delivery_contact_for_print(doc) -> dict:
+	"""Exactly the contact saved on the LPO; blank prints nothing."""
+	return {
+		"name": (doc.get("custom_delivery_contact_name") or "").strip(),
+		"phone": (doc.get("custom_delivery_contact_phone") or "").strip(),
+	}
+
 
 def get_lpo_print_context(doc) -> dict:
 	"""Jinja hook: context for LPO print formats on Purchase Order."""
@@ -43,7 +77,7 @@ def build_lpo_print_context(doc) -> dict:
 	if doc.owner:
 		prepared_by = frappe.db.get_value("User", doc.owner, "full_name") or doc.owner
 
-	show_mrg_delivery_contact = (doc.get("company") or "").strip().upper() != "SKADA CONSTRUCTION L.L.C"
+	delivery_contact = delivery_contact_for_print(doc)
 
 	company_name = doc.get("company") or ""
 	logo_url = ""
@@ -69,7 +103,9 @@ def build_lpo_print_context(doc) -> dict:
 		"logo_url": logo_url,
 		"supplier_trn": supplier_trn,
 		"prepared_by": prepared_by,
-		"show_mrg_delivery_contact": show_mrg_delivery_contact,
+		"delivery_contact_name": delivery_contact["name"],
+		"delivery_contact_phone": delivery_contact["phone"],
+		"show_delivery_contact": bool(delivery_contact["name"] or delivery_contact["phone"]),
 		"is_open_lpo": kind == "Open",
 	}
 

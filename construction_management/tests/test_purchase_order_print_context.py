@@ -7,7 +7,11 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from construction_management.purchase_order_print_context import (
+	DEFAULT_DELIVERY_CONTACT_NAME,
+	DEFAULT_DELIVERY_CONTACT_PHONE,
 	build_lpo_print_context,
+	default_delivery_contact,
+	set_default_delivery_contact,
 	get_po_item_line_notes,
 	get_po_item_print_block,
 )
@@ -40,15 +44,39 @@ class TestPurchaseOrderPrintContext(IntegrationTestCase):
 		self.assertEqual(ctx["lpo_reference"], "REF-1")
 		self.assertEqual(ctx["approval_status"], "Approved")
 
-	def test_skada_hides_mrg_delivery_contact(self):
-		doc = frappe._dict(company="SKADA CONSTRUCTION L.L.C", owner="Administrator")
-		ctx = build_lpo_print_context(doc)
-		self.assertFalse(ctx["show_mrg_delivery_contact"])
-
-	def test_mrg_shows_delivery_contact(self):
+	def test_blank_delivery_contact_is_not_printed(self):
 		doc = frappe._dict(company="MRG WATERPROOFING LLC", owner="Administrator")
 		ctx = build_lpo_print_context(doc)
-		self.assertTrue(ctx["show_mrg_delivery_contact"])
+		self.assertFalse(ctx["show_delivery_contact"])
+
+	def test_saved_delivery_contact_is_printed_for_any_company(self):
+		for company in ("MRG WATERPROOFING LLC", "SKADA CONSTRUCTION L.L.C"):
+			doc = frappe._dict(
+				company=company,
+				owner="Administrator",
+				custom_delivery_contact_name="  Mr. Ali Khan ",
+				custom_delivery_contact_phone="0500000000",
+			)
+			ctx = build_lpo_print_context(doc)
+			self.assertTrue(ctx["show_delivery_contact"])
+			self.assertEqual(ctx["delivery_contact_name"], "Mr. Ali Khan")
+			self.assertEqual(ctx["delivery_contact_phone"], "0500000000")
+
+	def test_default_delivery_contact_by_company(self):
+		self.assertEqual(default_delivery_contact("SKADA CONSTRUCTION L.L.C"), {"name": "", "phone": ""})
+		self.assertEqual(
+			default_delivery_contact("MRG WATERPROOFING LLC"),
+			{"name": DEFAULT_DELIVERY_CONTACT_NAME, "phone": DEFAULT_DELIVERY_CONTACT_PHONE},
+		)
+
+	def test_desk_insert_gets_default_but_controlled_form_value_is_kept(self):
+		doc = frappe._dict(company="MRG WATERPROOFING LLC", flags=frappe._dict())
+		set_default_delivery_contact(doc)
+		self.assertEqual(doc.custom_delivery_contact_name, DEFAULT_DELIVERY_CONTACT_NAME)
+
+		cleared = frappe._dict(company="MRG WATERPROOFING LLC", flags=frappe._dict(controlled_procurement_api=True))
+		set_default_delivery_contact(cleared)
+		self.assertIsNone(cleared.get("custom_delivery_contact_name"))
 
 	def test_logo_url_from_company(self):
 		doc = frappe._dict(company="MRG CO", owner="Administrator")

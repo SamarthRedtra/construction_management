@@ -675,6 +675,8 @@ def get_workspace_context() -> dict:
 	roles = _roles()
 	if not roles.intersection(CATALOG_ROLES):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	from construction_management.purchase_order_print_context import default_delivery_contact
+
 	company = _active_company()
 	return {
 		"user": frappe.session.user,
@@ -705,6 +707,7 @@ def get_workspace_context() -> dict:
 		"can_view_insights": bool(roles.intersection(CATALOG_ROLES)),
 		"can_view_stock_ledger": bool(roles.intersection(ACCOUNT_ROLES | ADMIN_ROLES)),
 		"boq_allocation_mode": _boq_allocation_mode(company),
+		"default_delivery_contact": default_delivery_contact(company),
 		"can_email_purchase_order": frappe.has_permission("Purchase Order", "email"),
 		"can_create_pdc": frappe.has_permission("Post Dated Cheques", "create") and frappe.has_permission("Post Dated Cheques", "submit"),
 		"dashboard": {
@@ -918,6 +921,8 @@ def get_purchase_order_duplicate(name: str) -> dict:
 		"custom_lpo_type": lpo_type(doc),
 		"set_warehouse": doc.set_warehouse or "",
 		"contact_person": doc.contact_person or "",
+		"delivery_contact_name": doc.get("custom_delivery_contact_name") or "",
+		"delivery_contact_phone": doc.get("custom_delivery_contact_phone") or "",
 		"payment_terms_template": doc.payment_terms_template or "",
 		"tc_name": doc.tc_name or "",
 		"terms": doc.terms or "",
@@ -1373,6 +1378,15 @@ def create_controlled_item(data: str | dict) -> dict:
 		"request_origin": data.get("request_origin"), "items": [data]})
 
 
+def _delivery_contact_values(data: dict, existing=None) -> dict:
+	"""Our-side delivery contact printed on the LPO; a payload without the keys keeps the saved values."""
+	values = {}
+	for key, field in (("delivery_contact_name", "custom_delivery_contact_name"), ("delivery_contact_phone", "custom_delivery_contact_phone")):
+		value = data[key] if key in data else (existing.get(field) if existing else None)
+		values[field] = (value or "").strip()[:140] or None
+	return values
+
+
 @frappe.whitelist(methods=["POST"])
 def create_purchase_order(data: str | dict) -> dict:
 	_require(PURCHASE_ROLES)
@@ -1412,6 +1426,7 @@ def create_purchase_order(data: str | dict) -> dict:
 		"bill_no": defaults["bill_no"], "boq_item": defaults["boq_item"],
 		"schedule_date": data.get("required_by"), "set_warehouse": data.get("warehouse"),
 		"contact_person": data.get("contact_person") or None,
+		**_delivery_contact_values(data),
 		"payment_terms_template": _payment_terms_template(data.get("payment_terms_template")),
 		"tc_name": data.get("tc_name") or None, "terms": data.get("terms") or None,
 		"controlled_procurement": 1,
@@ -1503,6 +1518,7 @@ def update_purchase_order(name: str, data: str | dict) -> dict:
 		"project": defaults["project"], "bill_no": defaults["bill_no"], "boq_item": defaults["boq_item"],
 		"schedule_date": data.get("required_by"), "set_warehouse": data.get("warehouse"),
 		"contact_person": data.get("contact_person") or None,
+		**_delivery_contact_values(data, doc),
 		"payment_terms_template": _payment_terms_template(data.get("payment_terms_template", doc.payment_terms_template)),
 		"tc_name": data.get("tc_name") or None,
 		"terms": data.get("terms") or None, "custom_lpo_type": data.get("lpo_type") or "Standard",
@@ -3965,6 +3981,7 @@ def validate_transaction(doc, method=None) -> None:
 	multi_site_receipt = doc.doctype == "Purchase Receipt" and _is_multi_site_receipt(doc.get("items") or [])
 	if transfer:
 		_validate_transfer_warehouses(doc.company, doc.from_warehouse, doc.to_warehouse)
+		_validate_transfer_stock(doc)
 	else:
 		_validate_allocation(
 			{field: doc.get(field) for field in ALLOCATION_FIELDS},
@@ -3991,6 +4008,79 @@ def validate_transaction(doc, method=None) -> None:
 			)
 	if doc.doctype == "Purchase Receipt":
 		_validate_receipt_allocations(doc)
+
+
+def _validate_transfer_stock(doc) -> None:
+	"""Refuse a controlled transfer the source warehouse cannot cover, whatever Allow Negative Stock says.
+
+	Each item must be in stock at the posting date/time, and a backdated transfer must not push any
+	later balance of the source warehouse below zero.
+	"""
+	from erpnext.stock.utils import get_combine_datetime
+
+	needed = defaultdict(float)
+	names = {}
+	for row in doc.get("items") or []:
+		if not row.item_code or not row.s_warehouse:
+			continue
+		qty = flt(row.get("transfer_qty")) or flt(row.qty) * (flt(row.get("conversion_factor")) or 1)
+		needed[(row.item_code, row.s_warehouse)] += qty
+		names[row.item_code] = row.item_name or row.item_code
+	if not needed:
+		return
+
+	posting = get_combine_datetime(doc.posting_date or today(), doc.posting_time or "00:00:00")
+	problems = []
+	for (item_code, warehouse), qty in needed.items():
+		balance, later = _transfer_stock_position(item_code, warehouse, posting, doc.name)
+		label = names[item_code]
+		if balance + 1e-6 < qty:
+			problems.append(_("{0}: {1} needed, only {2} at {3} on {4}.").format(
+				frappe.bold(label), _stock_qty_text(qty), _stock_qty_text(balance), warehouse, frappe.format(doc.posting_date, "Date")))
+		elif later and later.qty_after_transaction + 1e-6 < qty:
+			problems.append(_("{0}: taking {1} on {2} would make the {3} stock negative on {4} ({5} {6} leaves only {7}).").format(
+				frappe.bold(label), _stock_qty_text(qty), frappe.format(doc.posting_date, "Date"), warehouse,
+				frappe.format(later.posting_date, "Date"), later.voucher_type, later.voucher_no, _stock_qty_text(later.qty_after_transaction)))
+	if problems:
+		frappe.throw(
+			"<br>".join([_("Not enough stock at the source site for this transfer:")] + problems),
+			title=_("Insufficient stock"),
+		)
+
+
+def _stock_qty_text(value) -> str:
+	return frappe.format(flt(value, 3), "Float")
+
+
+def _transfer_stock_position(item_code: str, warehouse: str, posting, exclude_voucher: str | None):
+	"""Balance on or before the posting time, and the lowest later balance (its ledger row).
+
+	A later Stock Reconciliation resets the balance to the counted qty, so only entries before the
+	next reconciliation are affected by a backdated transfer.
+	"""
+	exclude = exclude_voucher or ""
+	next_reco = frappe.db.sql(
+		"""select min(posting_datetime) from `tabStock Ledger Entry`
+		where item_code = %s and warehouse = %s and is_cancelled = 0 and voucher_no != %s
+			and voucher_type = 'Stock Reconciliation' and posting_datetime > %s""",
+		(item_code, warehouse, exclude, posting),
+	)[0][0]
+	before = frappe.db.sql(
+		"""select qty_after_transaction from `tabStock Ledger Entry`
+		where item_code = %s and warehouse = %s and is_cancelled = 0 and voucher_no != %s
+			and posting_datetime <= %s
+		order by posting_datetime desc, creation desc limit 1""",
+		(item_code, warehouse, exclude, posting),
+	)
+	later = frappe.db.sql(
+		"""select posting_date, voucher_type, voucher_no, qty_after_transaction from `tabStock Ledger Entry`
+		where item_code = %s and warehouse = %s and is_cancelled = 0 and voucher_no != %s
+			and posting_datetime > %s and (%s is null or posting_datetime < %s)
+		order by qty_after_transaction asc, posting_datetime asc limit 1""",
+		(item_code, warehouse, exclude, posting, next_reco, next_reco),
+		as_dict=True,
+	)
+	return flt(before[0][0]) if before else 0.0, (later[0] if later else None)
 
 
 def _validate_receipt_allocations(doc) -> None:
@@ -4237,6 +4327,7 @@ AUDIT_FIELDS = {
 	"supplier", "transaction_date", "schedule_date", "posting_date", "supplier_delivery_note",
 	"project", "bill_no", "boq_item", "set_warehouse", "from_warehouse", "to_warehouse",
 	"custom_lpo_type", "custom_lpo_reference", "custom_lpo_approval_status", "taxes_and_charges",
+	"custom_delivery_contact_name", "custom_delivery_contact_phone",
 	"remarks", "items", "item_code", "qty", "rate", "warehouse", "s_warehouse", "t_warehouse", "description",
 }
 
