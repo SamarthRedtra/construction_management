@@ -3981,7 +3981,10 @@ def validate_transaction(doc, method=None) -> None:
 	multi_site_receipt = doc.doctype == "Purchase Receipt" and _is_multi_site_receipt(doc.get("items") or [])
 	if transfer:
 		_validate_transfer_warehouses(doc.company, doc.from_warehouse, doc.to_warehouse)
-		_validate_transfer_stock(doc)
+		# Drafts may be saved short so the storekeeper can record a transfer before stock arrives;
+		# submitting needs the stock.
+		if doc.docstatus == 1:
+			_validate_transfer_stock(doc)
 	else:
 		_validate_allocation(
 			{field: doc.get(field) for field in ALLOCATION_FIELDS},
@@ -4011,7 +4014,7 @@ def validate_transaction(doc, method=None) -> None:
 
 
 def _validate_transfer_stock(doc) -> None:
-	"""Refuse a controlled transfer the source warehouse cannot cover, whatever Allow Negative Stock says.
+	"""Refuse submitting a controlled transfer the source warehouse cannot cover, whatever Allow Negative Stock says.
 
 	Each item must be in stock at the posting date/time, and a backdated transfer must not push any
 	later balance of the source warehouse below zero.
@@ -4042,8 +4045,12 @@ def _validate_transfer_stock(doc) -> None:
 				frappe.bold(label), _stock_qty_text(qty), frappe.format(doc.posting_date, "Date"), warehouse,
 				frappe.format(later.posting_date, "Date"), later.voucher_type, later.voucher_no, _stock_qty_text(later.qty_after_transaction)))
 	if problems:
+		# <br> for Desk dialogs, newline for the workspace toast (it strips HTML)
 		frappe.throw(
-			"<br>".join([_("Not enough stock at the source site for this transfer:")] + problems),
+			"<br>\n".join(
+				[_("Cannot submit: not enough stock at the source warehouse. The draft is saved; submit once the stock is there.")]
+				+ ["• " + problem for problem in problems]
+			),
 			title=_("Insufficient stock"),
 		)
 

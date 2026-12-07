@@ -179,10 +179,15 @@ class TestProcurementRevisions(UnitTestCase):
 		doc.flags.controlled_procurement_api = True
 		doc.get.side_effect = lambda field: {"controlled_procurement": 1, "items": [row]}.get(field)
 		doc.is_new.return_value = False
+		doc.docstatus = 0
 		procurement.validate_transaction(doc)
 		validate_warehouses.assert_called_once_with("MRG", "From", "To")
-		validate_stock.assert_called_once_with(doc)
+		validate_stock.assert_not_called()  # a short draft may be saved
 		validate_allocation.assert_not_called()
+
+		doc.docstatus = 1
+		procurement.validate_transaction(doc)
+		validate_stock.assert_called_once_with(doc)  # submitting needs the stock
 
 	@patch("construction_management.api.controlled_procurement.frappe.db.exists", return_value=True)
 	def test_transfer_warehouses_need_no_project(self, exists):
