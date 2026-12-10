@@ -5,7 +5,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_last_day, getdate
+from frappe.utils import flt, get_last_day, get_time, getdate
 
 SOURCE_PURCHASE_RECEIPT = "Purchase Receipt"
 SOURCE_STOCK_ENTRY = "Stock Entry"
@@ -28,6 +28,12 @@ def _get_source_posting_date(source_doctype, source_name):
 		frappe.throw(_("Posting date not found for {0} {1}").format(source_doctype, source_name))
 
 	return getdate(posting_date)
+
+
+def _get_source_posting_time(source_doctype, source_name):
+	"""The source's posting time exactly as stored, microseconds included."""
+	posting_time = frappe.db.get_value(source_doctype, source_name, "posting_time")
+	return get_time(posting_time).isoformat() if posting_time is not None else None
 
 
 def get_boq_bulk_issue_settings(company):
@@ -598,6 +604,11 @@ def _create_material_issue_for_source(source_rows, submit=True, posting_date_ove
 	se.company = company
 	se.posting_date = posting_date
 	se.set_posting_time = 1
+	if getdate(posting_date) == source_posting_date:
+		# Left unset, the issue gets the submit time, which on a backdated source can fall before
+		# the source and find no stock. With the same timestamp ERPNext orders by creation, so the
+		# issue always posts right after its source.
+		se.posting_time = _get_source_posting_time(first["source_doctype"], first["source_name"])
 	se.project = first.get("project")
 
 	if se.meta.has_field("custom_bulk_issue_source_doctype"):
