@@ -538,8 +538,8 @@ onMounted(async () => {
 				</div>
 			</div>
 			<div class="cp-grid-3">
-				<label class="cp-field"><span>Delivery contact (our side)</span><input v-model="form.delivery_contact_name" class="cp-input" maxlength="140" placeholder="e.g. Mr. Shayan Azeem" /></label>
-				<label class="cp-field"><span>Delivery contact phone</span><input v-model="form.delivery_contact_phone" class="cp-input" maxlength="140" placeholder="e.g. 0566284045" /></label>
+				<label class="cp-field"><span>Delivery contact (our side)</span><input v-model="form.delivery_contact_name" class="cp-input" maxlength="140" placeholder="e.g. Mr. Gopal Bidiyasar" /></label>
+				<label class="cp-field"><span>Delivery contact phone</span><input v-model="form.delivery_contact_phone" class="cp-input" maxlength="140" placeholder="e.g. +971 50 361 2264" /></label>
 				<small class="cp-hint">Printed on the LPO as the site contact for the supplier's delivery. Leave blank to omit.</small>
 			</div>
 			<AllocationFields :boq-optional="session.context.boq_allocation_mode === 'project_only'" :model-value="{ project: form.project, bill_no: form.bill_no, boq_item: form.boq_item }" @update:model-value="Object.assign(form, $event)" />

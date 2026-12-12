@@ -270,11 +270,40 @@ class TestProcurementRevisions(UnitTestCase):
 			patch("construction_management.api.controlled_procurement.frappe.db.get_value", return_value="Material Transfer"):
 			procurement.create_material_transfer({
 				"company": "MRG", "source_warehouse": "From", "target_warehouse": "To",
-				"posting_date": "2026-01-15",
+				"posting_date": "2026-01-15", "posting_time": "14:30",
 				"items": [{"item_code": "ITEM-1", "qty": 1, "rate": 10, "notes": "line note"}],
 			})
 		self.assertEqual(doc.set_posting_time, 1)
 		self.assertEqual(str(doc.posting_date), "2026-01-15")
+		self.assertEqual(doc.posting_time, "14:30:00")
+
+	def test_transfer_posting_time_is_kept_unless_given(self):
+		doc = frappe._dict(posting_time="16:58:33.316011")
+		procurement._set_transfer_posting(doc, "2026-12-05")
+		self.assertEqual(doc.posting_time, "16:58:33.316011")
+		procurement._set_transfer_posting(doc, "2026-12-05", "08:05:09")
+		self.assertEqual(doc.posting_time, "08:05:09")
+		with self.assertRaises(frappe.ValidationError):
+			procurement._set_transfer_posting(doc, "2026-12-05", "25:99")
+
+	@patch("construction_management.api.controlled_procurement._controlled_doc")
+	def test_only_draft_transfers_can_be_deleted(self, controlled_doc):
+		def transfer(docstatus, purpose="Material Transfer"):
+			doc = MagicMock(docstatus=docstatus, purpose=purpose)
+			doc.get = MagicMock(side_effect=lambda key, default=None: {"controlled_procurement": 1}.get(key, default))
+			return doc
+
+		draft = transfer(0)
+		controlled_doc.return_value = draft
+		self.assertEqual(procurement.delete_material_transfer("MAT-STE-1"), {"name": "MAT-STE-1", "deleted": True})
+		draft.delete.assert_called_once()
+		controlled_doc.assert_called_with("Stock Entry", "MAT-STE-1", "delete")
+
+		for doc in (transfer(1), transfer(2), transfer(0, "Material Issue")):
+			controlled_doc.return_value = doc
+			with self.assertRaises(frappe.ValidationError):
+				procurement.delete_material_transfer("MAT-STE-2")
+			doc.delete.assert_not_called()
 
 	@patch("construction_management.api.controlled_procurement.frappe.copy_doc")
 	@patch("construction_management.api.controlled_procurement._controlled_doc")

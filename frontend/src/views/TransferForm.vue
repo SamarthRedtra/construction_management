@@ -12,7 +12,10 @@ import PageHeader from "@/components/PageHeader.vue"
 const router = useRouter()
 const props = defineProps({ name: { type: String, default: "" } })
 const editing = computed(() => Boolean(props.name))
-const form = reactive({ company: session.context.default_company || "", posting_date: today(), source_warehouse: "", target_warehouse: "", items: [] })
+const currentTime = () => new Date().toTimeString().slice(0, 5)
+const form = reactive({ company: session.context.default_company || "", posting_date: today(), posting_time: currentTime(), source_warehouse: "", target_warehouse: "", items: [] })
+// Time saved on the draft (HH:MM); only sent back when the user changes it, so seconds are kept.
+const savedTime = ref("")
 const saving = ref(false)
 const sourceProject = ref("")
 const targetProject = ref("")
@@ -29,6 +32,7 @@ async function save() {
 	try {
 		const data = {
 			...form,
+			posting_time: editing.value && form.posting_time === savedTime.value ? undefined : form.posting_time,
 			company: session.context.default_company,
 			items: form.items.map(({ item_code, qty, rate, notes }) => ({ item_code, qty, rate, notes })),
 		}
@@ -52,7 +56,8 @@ onMounted(async () => {
 	try {
 		const doc = await call("get_controlled_document", { doctype: "Stock Entry", name: props.name })
 		if (doc.docstatus !== 0 || !doc.controlled_procurement) { router.replace(`/transfers/${props.name}`); return }
-		Object.assign(form, { company: doc.company, posting_date: String(doc.posting_date).slice(0, 10),
+		savedTime.value = String(doc.posting_time || "").padStart(8, "0").slice(0, 5)
+		Object.assign(form, { company: doc.company, posting_date: String(doc.posting_date).slice(0, 10), posting_time: savedTime.value,
 			source_warehouse: doc.from_warehouse || doc.items?.[0]?.s_warehouse || "",
 			target_warehouse: doc.to_warehouse || doc.items?.[0]?.t_warehouse || "" })
 		form.items = (doc.items || []).map((row) => ({
@@ -77,8 +82,12 @@ onMounted(async () => {
 			<div class="cp-grid-3">
 				<LinkSelect v-model="form.source_warehouse" doctype="Warehouse" label="From warehouse" :required="true" :filters="companyFilters({ is_group: 0 })" />
 				<LinkSelect v-model="form.target_warehouse" doctype="Warehouse" label="To warehouse" :required="true" :filters="companyFilters({ is_group: 0 })" />
-				<label class="cp-field"><span>Posting date<i>*</i></span><input v-model="form.posting_date" class="cp-input" type="date" required /></label>
+				<div class="cp-date-time">
+					<label class="cp-field"><span>Posting date<i>*</i></span><input v-model="form.posting_date" class="cp-input" type="date" required /></label>
+					<label class="cp-field"><span>Posting time<i>*</i></span><input v-model="form.posting_time" class="cp-input" type="time" required /></label>
+				</div>
 			</div>
+			<p class="cp-hint">Posting time is when the stock moved on that day. Stock is checked at that date and time, and consumables are consumed at the site at the same time.</p>
 			<p class="cp-hint">From project: {{ sourceProject || 'General warehouse' }} · To project: {{ targetProject || 'General warehouse' }}. Project attribution follows each warehouse in the stock ledger.</p>
 		</section>
 

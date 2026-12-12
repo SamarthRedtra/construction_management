@@ -21,8 +21,8 @@ LPO_TYPE_LABELS = {
 DEFAULT_MRG_TRN = "100054873300003"
 
 # Pre-filled on new non-SKADA LPOs; the user can change or clear it per LPO.
-DEFAULT_DELIVERY_CONTACT_NAME = "Mr. Shayan Azeem"
-DEFAULT_DELIVERY_CONTACT_PHONE = "0566284045"
+DEFAULT_DELIVERY_CONTACT_NAME = "Mr. Gopal Bidiyasar"
+DEFAULT_DELIVERY_CONTACT_PHONE = "+971 50 361 2264"
 
 
 def is_skada_lpo_company(company: str | None) -> bool:

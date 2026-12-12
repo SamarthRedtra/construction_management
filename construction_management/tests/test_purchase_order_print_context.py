@@ -65,6 +65,10 @@ class TestPurchaseOrderPrintContext(IntegrationTestCase):
 	def test_default_delivery_contact_by_company(self):
 		self.assertEqual(default_delivery_contact("SKADA CONSTRUCTION L.L.C"), {"name": "", "phone": ""})
 		self.assertEqual(
+			default_delivery_contact("M R G INSULATION WORKS L.L.C"),
+			{"name": "Mr. Gopal Bidiyasar", "phone": "+971 50 361 2264"},
+		)
+		self.assertEqual(
 			default_delivery_contact("MRG WATERPROOFING LLC"),
 			{"name": DEFAULT_DELIVERY_CONTACT_NAME, "phone": DEFAULT_DELIVERY_CONTACT_PHONE},
 		)

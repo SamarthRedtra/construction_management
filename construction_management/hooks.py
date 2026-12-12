@@ -228,7 +228,10 @@ doc_events = {
 		"validate": "construction_management.api.po_price_approvals.validate_purchase_order_item",
 	},
 	"Purchase Receipt": {
-		"before_validate": "construction_management.overrides.purchase_receipt.before_validate",
+		"before_validate": [
+			"construction_management.overrides.purchase_receipt.before_validate",
+			"construction_management.api.controlled_procurement.set_receipt_posting_time",
+		],
 		"before_submit": "construction_management.overrides.purchase_receipt.before_submit",
 		"on_submit": [
 			"redtra_customisation.override.provisional_purchase_order.on_purchase_receipt_submit",

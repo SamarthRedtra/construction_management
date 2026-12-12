@@ -17,7 +17,7 @@ from uuid import UUID
 import frappe
 from frappe import _
 from frappe.utils.file_manager import save_file
-from frappe.utils import cint, flt, getdate, now_datetime, today
+from frappe.utils import cint, flt, get_time, getdate, now_datetime, today
 from openpyxl import Workbook
 
 
@@ -851,6 +851,9 @@ def get_controlled_document(doctype: str, name: str) -> dict:
 		result["po_price_submit_guidance"] = explain_po_price_submit_guidance(doc)
 	if doctype in {"Purchase Order", "Purchase Receipt"}:
 		result["can_delete"] = _can_delete_controlled_document(doc)
+	if doctype == "Stock Entry":
+		# Transfers: drafts only; a submitted transfer is cancelled, not deleted.
+		result["can_delete"] = doc.docstatus == 0 and bool(frappe.has_permission(doctype, "delete", doc=doc))
 	if doctype in {"Purchase Order", "Purchase Receipt", "Purchase Invoice", "Stock Entry"}:
 		result["can_cancel"] = bool(frappe.has_permission(doctype, "cancel", doc=doc))
 		result["can_amend"] = bool(frappe.has_permission(doctype, "amend", doc=doc))
@@ -1801,9 +1804,7 @@ def create_material_transfer(data: str | dict) -> dict:
 		"stock_entry_type": frappe.db.get_value("Stock Entry Type", {"purpose": "Material Transfer"}, "name", order_by="is_standard desc") or "Material Transfer",
 		"controlled_procurement": 1,
 	})
-	# ERPNext resets posting_date to today unless set_posting_time is on.
-	doc.set_posting_time = 1
-	doc.posting_date = getdate(data.get("posting_date") or today())
+	_set_transfer_posting(doc, data.get("posting_date") or today(), data.get("posting_time"))
 	for row_data in items:
 		item = _catalog_item(row_data.get("item_code"))
 		if item.controlled_item_type not in STOCK_TYPES or not cint(item.is_stock_item):
@@ -1812,6 +1813,75 @@ def create_material_transfer(data: str | dict) -> dict:
 	doc.flags.controlled_procurement_api = True
 	doc.insert()
 	return {"doctype": doc.doctype, "name": doc.name}
+
+
+def _set_transfer_posting(doc, posting_date, posting_time=None) -> None:
+	"""Posting date, and time when the user gave one (else the time already on the draft)."""
+	# ERPNext resets posting date and time to now unless set_posting_time is on.
+	doc.set_posting_time = 1
+	doc.posting_date = getdate(posting_date)
+	if posting_time:
+		value = str(posting_time).strip()
+		try:
+			if not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", value):
+				raise ValueError(value)
+			doc.posting_time = get_time(value).strftime("%H:%M:%S")
+		except Exception:
+			frappe.throw(_("Enter the posting time as HH:MM, e.g. 14:30."))
+
+
+# Receive Notes post at the start of their day, so received stock counts as there all day:
+# transfers and issues of that day find it whatever time they are posted.
+RECEIPT_POSTING_TIME = "00:00:00"
+
+
+def set_receipt_posting_time(doc, method=None) -> None:
+	"""Purchase Receipt before_validate: workspace Receive Notes post at 00:00 on their date.
+
+	A stock count (Stock Reconciliation) sets an absolute quantity, so a receipt placed before a
+	same-day count of the same item and warehouse would be overwritten by it. Then the receipt
+	takes the latest such count's time instead: same timestamp, created later, so it comes after.
+	Returns and documents saved outside the Procurement workspace keep their own time.
+	"""
+	if not doc.flags.get("controlled_procurement_api") or cint(doc.get("is_return")) or doc.docstatus == 2:
+		return
+	doc.set_posting_time = 1
+	doc.posting_date = getdate(doc.posting_date or today())
+	doc.posting_time = _latest_same_day_stock_count(doc) or RECEIPT_POSTING_TIME
+
+
+def _latest_same_day_stock_count(doc) -> str | None:
+	pairs = {
+		(row.item_code, warehouse)
+		for row in doc.get("items") or []
+		for warehouse in (row.get("warehouse"), row.get("rejected_warehouse"))
+		if row.item_code and warehouse
+	}
+	if not pairs:
+		return None
+	counts = frappe.get_all(
+		"Stock Ledger Entry",
+		filters={
+			"voucher_type": "Stock Reconciliation",
+			"is_cancelled": 0,
+			"posting_date": doc.posting_date,
+			"item_code": ["in", list({item for item, _w in pairs})],
+			"warehouse": ["in", list({w for _i, w in pairs})],
+		},
+		fields=["item_code", "warehouse", "posting_time"],
+	)
+	times = [get_time(c.posting_time) for c in counts if (c.item_code, c.warehouse) in pairs]
+	return max(times).isoformat() if times else None
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_material_transfer(name: str) -> dict:
+	"""Delete a controlled draft Material Transfer."""
+	doc = _controlled_doc("Stock Entry", name, "delete")
+	if not cint(doc.get("controlled_procurement")) or doc.purpose != "Material Transfer" or doc.docstatus != 0:
+		frappe.throw(_("Only a draft Material Transfer can be deleted. Cancel a submitted transfer instead."))
+	doc.delete()
+	return {"name": name, "deleted": True}
 
 
 def _validate_transfer_warehouses(company: str, source: str, target: str) -> None:
@@ -1861,9 +1931,7 @@ def update_material_transfer(name: str, data: str | dict) -> dict:
 	items = data.get("items") or []
 	_validate_line_data(items)
 	doc.update({"from_warehouse": source, "to_warehouse": target, "project": None, "bill_no": None, "boq_item": None})
-	# ERPNext resets posting_date to today unless set_posting_time is on.
-	doc.set_posting_time = 1
-	doc.posting_date = getdate(data.get("posting_date") or doc.posting_date or today())
+	_set_transfer_posting(doc, data.get("posting_date") or doc.posting_date or today(), data.get("posting_time"))
 	doc.set("items", [])
 	for row in items:
 		item = _catalog_item(row.get("item_code"))

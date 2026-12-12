@@ -160,7 +160,7 @@ async function previewAction(action) {
 		orders: { cancel: "cancel_purchase_order", amend: "amend_purchase_order", delete: "delete_purchase_order" },
 		receipts: { cancel: "cancel_purchase_receipt", amend: "amend_purchase_receipt", delete: "delete_purchase_receipt" },
 		invoices: { cancel: "cancel_purchase_invoice", amend: "amend_purchase_invoice" },
-		transfers: { cancel: "cancel_material_transfer", amend: "amend_material_transfer" },
+		transfers: { cancel: "cancel_material_transfer", amend: "amend_material_transfer", delete: "delete_material_transfer" },
 	}
 	const method = methods[props.kind]?.[action]
 	if (!method) return
@@ -190,7 +190,7 @@ async function previewAction(action) {
 
 const canPreviewCancel = computed(() => previewDoc.value?.docstatus === 1 && previewDoc.value?.can_cancel)
 const canPreviewAmend = computed(() => previewDoc.value?.docstatus === 2 && previewDoc.value?.can_amend)
-const canPreviewDelete = computed(() => ["orders", "receipts"].includes(props.kind) && previewDoc.value?.can_delete)
+const canPreviewDelete = computed(() => ["orders", "receipts", "transfers"].includes(props.kind) && previewDoc.value?.can_delete)
 
 watch(search, debounce(() => resetToFirstPage(), 300))
 watch(docstatus, () => resetToFirstPage())

@@ -66,7 +66,7 @@ const canRequestApproval = computed(() => manualLpo.value && isDraft.value && ct
 const canStageApprove = computed(() => manualLpo.value && isDraft.value && ((approvalStatus.value === "Pending Accounts" && ctx.value.can_approve_lpo_accounts) || (approvalStatus.value === "Pending CEO" && ctx.value.can_approve_lpo_ceo)))
 const canEditStockDraft = computed(() => ["receipts", "transfers"].includes(props.kind) && isControlled.value && isDraft.value && (props.kind === "receipts" ? ctx.value.can_purchase : ctx.value.can_transfer))
 const canManageDocument = computed(() => props.kind === "transfers" ? ctx.value.can_transfer : ctx.value.can_purchase)
-const canDeleteDocument = computed(() => ["orders", "receipts"].includes(props.kind) && isControlled.value && doc.value?.can_delete && canManageDocument.value && (isDraft.value || doc.value?.docstatus === 2))
+const canDeleteDocument = computed(() => ["orders", "receipts", "transfers"].includes(props.kind) && isControlled.value && doc.value?.can_delete && canManageDocument.value && (isDraft.value || doc.value?.docstatus === 2))
 const canCancelDocument = computed(() => isControlled.value && doc.value?.docstatus === 1 && doc.value?.can_cancel && canManageDocument.value)
 const canAmendDocument = computed(() => isControlled.value && doc.value?.docstatus === 2 && doc.value?.can_amend && canManageDocument.value)
 const canReceive = computed(() => props.kind === "orders" && ctx.value.can_purchase && doc.value?.docstatus === 1
@@ -115,7 +115,7 @@ const summary = computed(() => {
 		cards.push({ label: "Received on", value: formatDate(d.posting_date), hint: d.custom_purchase_order ? `Against ${d.custom_purchase_order}` : "" })
 		cards.push({ label: "Value received", value: formatCurrency(d.grand_total, d.currency), strong: true })
 	} else {
-		cards.push({ label: "Posting date", value: formatDate(d.posting_date) })
+		cards.push({ label: "Posting", value: `${formatDate(d.posting_date)} ${time(d.posting_time)}`.trim() })
 		cards.push({ label: "Total value", value: formatCurrency(d.total_outgoing_value || d.value_difference), strong: true })
 	}
 	return cards
@@ -293,7 +293,7 @@ async function deleteDocument() {
 	if (!window.confirm(prompt)) return
 	busy.value = true
 	try {
-		const method = props.kind === "orders" ? "delete_purchase_order" : "delete_purchase_receipt"
+		const method = { orders: "delete_purchase_order", receipts: "delete_purchase_receipt", transfers: "delete_material_transfer" }[props.kind]
 		await call(method, { name: props.docname })
 		toast(`${props.docname} deleted`)
 		await router.replace(config.value.path)
