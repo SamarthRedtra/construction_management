@@ -121,13 +121,17 @@ class TestBulkDPRFetch(UnitTestCase):
 		"construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_fetch.frappe.get_all"
 	)
 	@patch(
+		"construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_fetch.stock_balances_as_of",
+		return_value={"ITEM-1": 5},
+	)
+	@patch(
 		"construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_fetch.frappe.db.get_value",
 		return_value="Stores - MRG",
 	)
-	def test_materials_include_controlled_catalog_status(self, _warehouse, get_all):
+	def test_materials_include_controlled_catalog_status(self, _warehouse, _balances, get_all):
 		get_all.side_effect = [
-			[frappe._dict(item_code="ITEM-1", actual_qty=5, valuation_rate=12)],
 			[frappe._dict(name="ITEM-1", item_name="Controlled Item", item_code="ITEM-1", stock_uom="Nos", valuation_rate=0, controlled_procurement_catalog=1)],
+			[frappe._dict(item_code="ITEM-1", valuation_rate=12)],
 		]
 
 		materials = get_materials("PROJ-1")
@@ -135,3 +139,36 @@ class TestBulkDPRFetch(UnitTestCase):
 		self.assertEqual(materials[0]["controlled_procurement_catalog"], 1)
 		self.assertEqual(materials[0]["balance"], 5)
 		self.assertEqual(materials[0]["valuation_rate"], 12)
+
+	@patch(
+		"construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_fetch.frappe.get_all"
+	)
+	@patch(
+		"construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_fetch.stock_balances_as_of",
+		return_value={"ITEM-NEG": -1.5, "ITEM-ZERO": 0},
+	)
+	@patch(
+		"construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_fetch.frappe.db.get_value",
+		return_value="Stores - MRG",
+	)
+	def test_materials_include_negative_balance_and_skip_zero(self, _warehouse, _balances, get_all):
+		get_all.side_effect = [
+			[
+				frappe._dict(
+					name="ITEM-NEG",
+					item_name="Short Item",
+					item_code="ITEM-NEG",
+					stock_uom="Nos",
+					valuation_rate=0,
+					controlled_procurement_catalog=0,
+				)
+			],
+			[frappe._dict(item_code="ITEM-NEG", valuation_rate=4)],
+		]
+
+		materials = get_materials("PROJ-1")
+
+		self.assertEqual([row["name"] for row in materials], ["ITEM-NEG"])
+		self.assertEqual(materials[0]["balance"], -1.5)
+		item_names = get_all.call_args_list[0].kwargs["filters"]["name"][1]
+		self.assertEqual(item_names, ["ITEM-NEG"])

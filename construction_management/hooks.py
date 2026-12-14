@@ -25,6 +25,9 @@ add_to_apps_screen = [
 # Standalone Vue app for Controlled Procurement (served by www/procurement.py)
 website_route_rules = [
 	{"from_route": "/procurement/<path:app_path>", "to_route": "procurement"},
+	# Mobile site daily report form used by the DPR Assistant (www/site_report)
+	{"from_route": "/site-report", "to_route": "site_report"},
+	{"from_route": "/site-report/<name>", "to_route": "site_report"},
 ]
 
 # add_to_apps_screen = [
@@ -196,7 +199,20 @@ override_doctype_class = {
 # ---------------
 # Hook on document methods and events
 
+# AI employees
+# ------------
+# Bots that do a recurring job through Raven (see ai_employees/__init__.py and docs/ai-employees.md).
+# Each entry is a subclass of construction_management.ai_employees.base.AIEmployee.
+
+ai_employees = [
+	"construction_management.dpr_bot.employee.DPRAssistant",
+]
+
 doc_events = {
+	# AI employees: a reply to a bot's questions is saved, judged and followed up
+	"Raven Message": {
+		"after_insert": "construction_management.ai_employees.questions.on_raven_message",
+	},
 	"Sales Invoice": {
 		# Handled in class override
 	},
@@ -301,6 +317,7 @@ doc_events = {
 	"Stock Entry": {
 		"before_validate": "construction_management.api.drum_uom_utils.apply_stock_entry_uom_conversion",
 		"validate": "construction_management.api.controlled_procurement.validate_transaction",
+		"before_submit": "construction_management.api.controlled_procurement.before_submit_stock_entry",
 		"on_submit": "construction_management.api.consumable_receipt.on_transfer_submit",
 		"before_cancel": "construction_management.api.consumable_receipt.cancel_linked_transfer_issue",
 		"on_cancel": "construction_management.overrides.stock_entry.on_cancel",
@@ -317,7 +334,11 @@ scheduler_events = {
 	"cron": {
 		"* * * * *": [
 			"construction_management.tasks.delete_special_item_prices"
-		]
+		],
+		"*/5 * * * *": [
+			# every AI employee registered below runs its own schedule
+			"construction_management.ai_employees.registry.tick_all",
+		],
 	},
 	"daily": [
 		"construction_management.tasks.send_task_reminders",
@@ -414,6 +435,10 @@ before_request = [
 
 # Automatically update python controller files with type annotations for this app.
 # export_python_type_annotations = True
+
+default_log_clearing_doctypes = {
+	"AI Employee Activity": 180,
+}
 
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs

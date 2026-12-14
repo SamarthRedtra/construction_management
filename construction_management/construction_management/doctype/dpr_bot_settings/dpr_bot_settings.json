@@ -1,0 +1,186 @@
+{
+ "actions": [],
+ "creation": "2026-12-13 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "bot",
+  "column_break_main",
+  "pilot_mode",
+  "require_roster",
+  "skip_days",
+  "pilot_section",
+  "pilot_projects",
+  "timing_section",
+  "ask_time",
+  "follow_up_times",
+  "escalate_on_last_follow_up",
+  "column_break_timing",
+  "ceo_report_time",
+  "ceo_users",
+  "checks_section",
+  "ask_for_explanations",
+  "baseline_days",
+  "column_break_checks",
+  "spike_factor",
+  "roster_tolerance_percent"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "0",
+   "description": "When on, the DPR Assistant asks each project's site engineer for the daily site report, follows up and reports to the CEO."
+  },
+  {
+   "fieldname": "bot",
+   "fieldtype": "Link",
+   "label": "Bot",
+   "options": "Raven Bot",
+   "default": "DPR Assistant"
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "pilot_mode",
+   "fieldtype": "Check",
+   "label": "Pilot Mode",
+   "default": "1",
+   "description": "Only ask the pilot projects listed below."
+  },
+  {
+   "fieldname": "require_roster",
+   "fieldtype": "Check",
+   "label": "Require Daily Roster",
+   "default": "1",
+   "description": "Only ask a project on a day it has a Daily Roster (no roster = no work on site)."
+  },
+  {
+   "fieldname": "skip_days",
+   "fieldtype": "Data",
+   "label": "Skip Days",
+   "description": "Days the bot does not ask, comma separated, e.g. Sunday"
+  },
+  {
+   "fieldname": "pilot_section",
+   "fieldtype": "Section Break",
+   "label": "Pilot Projects"
+  },
+  {
+   "fieldname": "pilot_projects",
+   "fieldtype": "Table",
+   "label": "Pilot Projects",
+   "options": "DPR Bot Project"
+  },
+  {
+   "fieldname": "timing_section",
+   "fieldtype": "Section Break",
+   "label": "Timing"
+  },
+  {
+   "fieldname": "ask_time",
+   "fieldtype": "Time",
+   "label": "Ask At",
+   "default": "17:00:00",
+   "reqd": 1
+  },
+  {
+   "fieldname": "follow_up_times",
+   "fieldtype": "Data",
+   "label": "Follow Up At",
+   "default": "18:30, 20:00",
+   "description": "Comma separated times, e.g. 18:30, 20:00"
+  },
+  {
+   "fieldname": "escalate_on_last_follow_up",
+   "fieldtype": "Check",
+   "label": "Escalate On Last Follow Up",
+   "default": "1",
+   "description": "The last follow-up also mentions the project coordinator and operations manager."
+  },
+  {
+   "fieldname": "column_break_timing",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "ceo_report_time",
+   "fieldtype": "Time",
+   "label": "CEO Report At",
+   "default": "21:00:00",
+   "reqd": 1
+  },
+  {
+   "fieldname": "ceo_users",
+   "fieldtype": "Table",
+   "label": "Send CEO Report To",
+   "options": "DPR Bot Recipient"
+  },
+  {
+   "fieldname": "checks_section",
+   "fieldtype": "Section Break",
+   "label": "Checks"
+  },
+  {
+   "fieldname": "ask_for_explanations",
+   "fieldtype": "Check",
+   "label": "Ask For Explanations",
+   "default": "1",
+   "description": "When a report looks unusual (material or overheads far above the project's usual, new material, labour off the roster), the bot asks the engineer why and puts unanswered points in the CEO report."
+  },
+  {
+   "fieldname": "baseline_days",
+   "fieldtype": "Int",
+   "label": "Compare With Last (Days)",
+   "default": "14",
+   "non_negative": 1,
+   "description": "Material and overheads are compared with the project's own average over this many days (ERP material issues and earlier site reports)."
+  },
+  {
+   "fieldname": "column_break_checks",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "spike_factor",
+   "fieldtype": "Float",
+   "label": "Unusual When Above (x Average)",
+   "default": "2",
+   "description": "e.g. 2 = flag when today's quantity is more than twice the usual daily quantity."
+  },
+  {
+   "fieldname": "roster_tolerance_percent",
+   "fieldtype": "Int",
+   "label": "Labour vs Roster Tolerance (%)",
+   "default": "20",
+   "non_negative": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-14 10:00:00",
+ "module": "Construction Management",
+ "name": "DPR Bot Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "CEO",
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Projects Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "issingle": 1
+}

@@ -57,7 +57,10 @@ def _create_source_issue(doc, source_doctype: str, link_field: str, warehouse_fi
 	if not rows:
 		return
 	issue = bulk_material_issue._create_material_issue_for_source(
-		rows, stock_entry_type=bulk_material_issue.MATERIAL_ISSUE_TYPE
+		rows,
+		stock_entry_type=bulk_material_issue.MATERIAL_ISSUE_TYPE,
+		posting_date_override=doc.posting_date,
+		posting_time_override=bulk_material_issue._get_source_posting_time(source_doctype, doc.name),
 	)
 	if not issue:
 		return

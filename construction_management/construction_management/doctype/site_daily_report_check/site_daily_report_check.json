@@ -1,0 +1,111 @@
+{
+ "actions": [],
+ "creation": "2026-12-14 10:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "istable": 1,
+ "editable_grid": 0,
+ "field_order": [
+  "key",
+  "check",
+  "severity",
+  "detail",
+  "question",
+  "needs_answer",
+  "answer",
+  "answer_status",
+  "question_ref",
+  "answered_by",
+  "answered_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "check",
+   "fieldtype": "Data",
+   "label": "Check",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "severity",
+   "fieldtype": "Select",
+   "label": "Severity",
+   "options": "Question\nWarning\nInfo",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "detail",
+   "fieldtype": "Small Text",
+   "label": "Detail",
+   "in_list_view": 1,
+   "read_only": 1,
+   "columns": 4
+  },
+  {
+   "fieldname": "question",
+   "fieldtype": "Small Text",
+   "label": "Question",
+   "read_only": 1
+  },
+  {
+   "fieldname": "needs_answer",
+   "fieldtype": "Check",
+   "label": "Needs Answer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answer",
+   "fieldtype": "Small Text",
+   "label": "Answer",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "answer_status",
+   "fieldtype": "Data",
+   "label": "Answer Status",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "question_ref",
+   "fieldtype": "Link",
+   "label": "Question",
+   "options": "AI Employee Question",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_by",
+   "fieldtype": "Link",
+   "label": "Answered By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_at",
+   "fieldtype": "Datetime",
+   "label": "Answered At",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-14 12:00:00",
+ "module": "Construction Management",
+ "name": "Site Daily Report Check",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

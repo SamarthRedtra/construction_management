@@ -1,0 +1,36 @@
+{
+ "actions": [],
+ "creation": "2026-12-13 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "image",
+  "caption"
+ ],
+ "fields": [
+  {
+   "fieldname": "image",
+   "fieldtype": "Attach Image",
+   "label": "Photo",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "caption",
+   "fieldtype": "Data",
+   "label": "Caption",
+   "in_list_view": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-13 12:00:00",
+ "module": "Construction Management",
+ "name": "Site Daily Report Photo",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}

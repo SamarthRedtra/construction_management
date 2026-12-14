@@ -1,0 +1,383 @@
+{
+ "actions": [],
+ "creation": "2026-12-13 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "project",
+  "project_name",
+  "company",
+  "column_break_head",
+  "report_date",
+  "status",
+  "on_time",
+  "resources_section",
+  "roster",
+  "roster_workers",
+  "staff_on_site",
+  "column_break_res",
+  "labour_worked",
+  "subcontractor_workers",
+  "equipment_used",
+  "work_section",
+  "work_done",
+  "plan_for_tomorrow",
+  "materials_section",
+  "materials",
+  "overheads_section",
+  "overheads",
+  "total_overheads",
+  "issues_section",
+  "blockers",
+  "needs_from_office",
+  "photos_section",
+  "photos",
+  "quality_section",
+  "quality_flags",
+  "checks",
+  "questions_message",
+  "question_reminders",
+  "bot_section",
+  "engineer_users",
+  "channel_id",
+  "ask_message",
+  "asked_at",
+  "column_break_bot",
+  "follow_ups_sent",
+  "last_follow_up_at",
+  "escalated",
+  "submitted_by",
+  "submitted_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "project_name",
+   "fieldtype": "Data",
+   "label": "Project Name",
+   "fetch_from": "project.project_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "fetch_from": "project.company",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_head",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "report_date",
+   "fieldtype": "Date",
+   "label": "Report Date",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nSubmitted\nMissed",
+   "default": "Pending",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "on_time",
+   "fieldtype": "Check",
+   "label": "On Time",
+   "read_only": 1
+  },
+  {
+   "fieldname": "resources_section",
+   "fieldtype": "Section Break",
+   "label": "Resources"
+  },
+  {
+   "fieldname": "roster",
+   "fieldtype": "Link",
+   "label": "Daily Roster",
+   "options": "Daily Roster",
+   "read_only": 1
+  },
+  {
+   "fieldname": "roster_workers",
+   "fieldtype": "Int",
+   "label": "Workers On Roster",
+   "read_only": 1
+  },
+  {
+   "fieldname": "staff_on_site",
+   "fieldtype": "Int",
+   "label": "Staff On Site",
+   "non_negative": 1,
+   "description": "Engineers, supervisors and foremen on site today"
+  },
+  {
+   "fieldname": "column_break_res",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "labour_worked",
+   "fieldtype": "Int",
+   "label": "Labour Worked",
+   "non_negative": 1,
+   "description": "Labourers who actually worked today"
+  },
+  {
+   "fieldname": "subcontractor_workers",
+   "fieldtype": "Int",
+   "label": "Subcontractor Workers",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "equipment_used",
+   "fieldtype": "Small Text",
+   "label": "Equipment Used"
+  },
+  {
+   "fieldname": "work_section",
+   "fieldtype": "Section Break",
+   "label": "Work Done"
+  },
+  {
+   "fieldname": "work_done",
+   "fieldtype": "Text",
+   "label": "Work Done Today"
+  },
+  {
+   "fieldname": "plan_for_tomorrow",
+   "fieldtype": "Text",
+   "label": "Plan For Tomorrow"
+  },
+  {
+   "fieldname": "materials_section",
+   "fieldtype": "Section Break",
+   "label": "Material Consumed"
+  },
+  {
+   "fieldname": "materials",
+   "fieldtype": "Table",
+   "label": "Materials",
+   "options": "Site Daily Report Material"
+  },
+  {
+   "fieldname": "overheads_section",
+   "fieldtype": "Section Break",
+   "label": "Overheads"
+  },
+  {
+   "fieldname": "overheads",
+   "fieldtype": "Table",
+   "label": "Overheads",
+   "options": "Site Daily Report Overhead"
+  },
+  {
+   "fieldname": "total_overheads",
+   "fieldtype": "Currency",
+   "label": "Total Overheads",
+   "read_only": 1
+  },
+  {
+   "fieldname": "issues_section",
+   "fieldtype": "Section Break",
+   "label": "Issues"
+  },
+  {
+   "fieldname": "blockers",
+   "fieldtype": "Text",
+   "label": "Blockers / Problems"
+  },
+  {
+   "fieldname": "needs_from_office",
+   "fieldtype": "Text",
+   "label": "Needed From Office"
+  },
+  {
+   "fieldname": "photos_section",
+   "fieldtype": "Section Break",
+   "label": "Photos"
+  },
+  {
+   "fieldname": "photos",
+   "fieldtype": "Table",
+   "label": "Photos",
+   "options": "Site Daily Report Photo"
+  },
+  {
+   "fieldname": "quality_section",
+   "fieldtype": "Section Break",
+   "label": "Checks By The DPR Assistant"
+  },
+  {
+   "fieldname": "quality_flags",
+   "fieldtype": "Small Text",
+   "label": "Points To Check",
+   "read_only": 1,
+   "description": "Summary of the checks below"
+  },
+  {
+   "fieldname": "checks",
+   "fieldtype": "Table",
+   "label": "Checks",
+   "options": "Site Daily Report Check"
+  },
+  {
+   "fieldname": "questions_message",
+   "fieldtype": "Data",
+   "label": "Questions Message",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "question_reminders",
+   "fieldtype": "Int",
+   "label": "Question Reminders",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "bot_section",
+   "fieldtype": "Section Break",
+   "label": "DPR Assistant",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "engineer_users",
+   "fieldtype": "Small Text",
+   "label": "Asked",
+   "read_only": 1,
+   "description": "Users the bot asked, one per line"
+  },
+  {
+   "fieldname": "channel_id",
+   "fieldtype": "Data",
+   "label": "Raven Channel",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ask_message",
+   "fieldtype": "Data",
+   "label": "Ask Message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "asked_at",
+   "fieldtype": "Datetime",
+   "label": "Asked At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_bot",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "follow_ups_sent",
+   "fieldtype": "Int",
+   "label": "Follow Ups Sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_follow_up_at",
+   "fieldtype": "Datetime",
+   "label": "Last Follow Up At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "escalated",
+   "fieldtype": "Check",
+   "label": "Escalated",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submitted_by",
+   "fieldtype": "Link",
+   "label": "Submitted By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submitted_at",
+   "fieldtype": "Datetime",
+   "label": "Submitted At",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-14 10:00:00",
+ "module": "Construction Management",
+ "name": "Site Daily Report",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Projects Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Project Manager",
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Site Engineer",
+   "read": 1,
+   "write": 1,
+   "print": 1
+  },
+  {
+   "role": "CEO",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "SDR-.YYYY.-.#####",
+ "title_field": "project_name",
+ "show_title_field_in_link": 0,
+ "track_changes": 1,
+ "search_fields": "project_name,report_date"
+}

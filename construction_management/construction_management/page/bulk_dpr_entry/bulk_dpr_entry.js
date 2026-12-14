@@ -12,7 +12,7 @@ frappe.pages['bulk-dpr-entry'].on_page_load = function (wrapper) {
 }
 
 // Vue drops <style> tags inside component templates, so page styles live in one <head> stylesheet.
-// Page rules are scoped to .bulk-dpr-app; the BOQ panel rules stay global because the panel is teleported to <body>.
+// Page rules are scoped to .bulk-dpr-app. BOQ and material panels stay global because they are teleported to <body>.
 const BULK_DPR_STYLE_ID = 'bulk-dpr-entry-styles';
 const BULK_DPR_CSS = `
 	.bulk-dpr-app { background: #f8fafc; padding: 20px; border-radius: 12px; }
@@ -54,6 +54,8 @@ const BULK_DPR_CSS = `
 	.bulk-dpr-app .day-total-row { color: #4f46e5; font-size: 14px; }
 	.bulk-dpr-app .page-total-row { color: #64748b; font-size: 12px; }
 	.boq-item-panel { z-index: 1060; overflow-y: auto; border-radius: 8px; font-size: 13px; text-align: left; }
+	.bulk-dpr-multiselect-panel { z-index: 1060; overflow-y: auto; border-radius: 8px; font-size: 13px; text-align: left; }
+	.bulk-dpr-multiselect-panel .dropdown-item { white-space: normal; word-break: break-word; line-height: 1.4; }
 	.boq-item-search { position: sticky; top: 0; z-index: 1; }
 	.boq-item-option { display: flex; align-items: flex-start; gap: 16px; padding: 8px 14px; cursor: pointer; }
 	.boq-item-option:hover { background: #f1f5f9; }
@@ -297,7 +299,7 @@ class BulkDPREntry {
 							...mat,
 							display_label: displayLabel,
 							valuation_rate: valuationRate,
-							balance: Math.max(0, originalBalance - usedQty) // Prevent negative for display? Or show negative? User said "deduct".
+							balance: originalBalance - usedQty
 						};
 					});
 				});
@@ -1232,10 +1234,15 @@ class BulkDPREntry {
 			props: ['options', 'modelValue', 'labelField', 'valueField', 'placeholder', 'withQuantity', 'promptLabel', 'rateField', 'disabled'],
 			emits: ['update:modelValue'],
 			setup(props, { emit }) {
+				const PANEL_MAX_HEIGHT = 480;
+				const PANEL_MIN_WIDTH = 440;
 				const isOpen = ref(false);
 				const searchQuery = ref('');
 				const searchInput = ref(null);
 				const rootEl = ref(null);
+				const triggerEl = ref(null);
+				const panelEl = ref(null);
+				const panelStyle = ref({});
 				const showCosts = ref((frappe.user_roles || []).some(r => ['Purchase Manager', 'Accounts Manager', 'Accounts User'].includes(r)));
 
 				const filteredOptions = computed(() => {
@@ -1263,30 +1270,56 @@ class BulkDPREntry {
 					});
 				});
 
+				// The table clips an absolute menu when the page has a single row.
+				const positionPanel = () => {
+					if (!triggerEl.value) return;
+					const rect = triggerEl.value.getBoundingClientRect();
+					const width = Math.min(Math.max(rect.width, PANEL_MIN_WIDTH), window.innerWidth - 16);
+					const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+					const spaceBelow = window.innerHeight - rect.bottom;
+					const openUp = spaceBelow < 280 && rect.top > spaceBelow;
+					const available = (openUp ? rect.top : spaceBelow) - 8;
+					panelStyle.value = {
+						position: 'fixed',
+						left: `${left}px`,
+						width: `${width}px`,
+						maxHeight: `${Math.max(160, Math.min(PANEL_MAX_HEIGHT, available))}px`,
+						...(openUp
+							? { bottom: `${window.innerHeight - rect.top + 2}px` }
+							: { top: `${rect.bottom + 2}px` }),
+					};
+				};
+
+				const close = () => { isOpen.value = false; };
+
 				const toggle = () => {
 					if (props.disabled) return;
 					isOpen.value = !isOpen.value;
 					if (isOpen.value) {
 						searchQuery.value = '';
-						setTimeout(() => {
-							if (searchInput.value) searchInput.value.focus();
-						}, 100);
+						positionPanel();
+						setTimeout(() => searchInput.value && searchInput.value.focus(), 50);
 					}
 				};
 
+				const isInside = (target) => (rootEl.value && rootEl.value.contains(target)) || (panelEl.value && panelEl.value.contains(target));
 				const closeIfClickedOutside = (event) => {
-					if (!isOpen.value) return;
-					if (rootEl.value && !rootEl.value.contains(event.target)) {
-						isOpen.value = false;
-					}
+					if (isOpen.value && !isInside(event.target)) close();
+				};
+				const closeOnOuterScroll = (event) => {
+					if (isOpen.value && !isInside(event.target)) close();
 				};
 
 				onMounted(() => {
 					document.addEventListener('click', closeIfClickedOutside);
+					window.addEventListener('scroll', closeOnOuterScroll, true);
+					window.addEventListener('resize', close);
 				});
 
 				onUnmounted(() => {
 					document.removeEventListener('click', closeIfClickedOutside);
+					window.removeEventListener('scroll', closeOnOuterScroll, true);
+					window.removeEventListener('resize', close);
 				});
 
 				const select = (opt) => {
@@ -1372,11 +1405,11 @@ class BulkDPREntry {
 					emit('update:modelValue', current);
 				};
 
-				return { isOpen, selectedItems, toggle, select, remove, searchQuery, filteredOptions, searchInput, rootEl, showCosts };
+				return { isOpen, selectedItems, toggle, select, remove, searchQuery, filteredOptions, searchInput, rootEl, triggerEl, panelEl, panelStyle, showCosts };
 			},
 			template: `
 				<div class="simple-multiselect position-relative" ref="rootEl">
-					<div class="multiselect-input form-control input-sm" @click="toggle" :class="{'bg-light': disabled}" style="height: auto; min-height: 30px; cursor: pointer;">
+					<div ref="triggerEl" class="multiselect-input form-control input-sm" @click="toggle" :class="{'bg-light': disabled}" style="height: auto; min-height: 30px; cursor: pointer;">
                         <span v-if="!selectedItems.length" class="text-muted">{{ placeholder }}</span>
                         <div v-else class="selected-tags d-flex flex-wrap gap-1">
                             <span v-for="item in selectedItems" :key="item[valueField]" class="badge badge-primary p-1" style="white-space: normal; text-align: left; font-weight: normal;">
@@ -1387,24 +1420,26 @@ class BulkDPREntry {
                             </span>
                         </div>
                     </div>
-					<div v-if="isOpen" class="multiselect-dropdown position-absolute bg-white border shadow-sm" style="z-index: 1000; width: 100%; max-height: 300px; overflow-y: auto;">
-						<div class="p-2 border-bottom sticky-top bg-white">
-							<input type="text" class="form-control input-sm" v-model="searchQuery" placeholder="Search..." ref="searchInput" @click.stop>
+					<Teleport to="body">
+						<div v-if="isOpen" ref="panelEl" class="multiselect-dropdown bulk-dpr-multiselect-panel bg-white border shadow-sm" :style="panelStyle" @click.stop>
+							<div class="p-2 border-bottom sticky-top bg-white">
+								<input type="text" class="form-control input-sm" v-model="searchQuery" placeholder="Search..." ref="searchInput" @click.stop>
+							</div>
+							<div v-for="opt in filteredOptions" :key="opt[valueField]"
+							class="dropdown-item p-2 cursor-pointer hover-bg-light border-bottom"
+								@click="select(opt)">
+								{{ opt[labelField] }}
+								<span v-if="opt.controlled_procurement_catalog" class="badge badge-success ml-1">CONTROLLED</span>
+								<span v-if="opt.balance !== undefined" class="text-muted small ml-1">
+									(Avail: {{ opt.balance }} {{ opt.stock_uom }})
+								</span>
+								<span v-if="opt.rate_per_day && showCosts" class="text-muted small ml-1">
+									(Rate: {{ opt.rate_per_day.toFixed(2) }})
+								</span>
+							</div>
+							<div v-if="filteredOptions.length === 0" class="p-2 text-muted text-center small">No matches found</div>
 						</div>
-						<div v-for="opt in filteredOptions" :key="opt[valueField]"
-						class="dropdown-item p-2 cursor-pointer hover-bg-light border-bottom" style="white-space: normal; word-break: break-word;"
-							@click="select(opt)">
-							{{ opt[labelField] }}
-							<span v-if="opt.controlled_procurement_catalog" class="badge badge-success ml-1">CONTROLLED</span>
-							<span v-if="opt.balance !== undefined" class="text-muted small ml-1">
-								(Avail: {{ opt.balance }} {{ opt.stock_uom }})
-							</span>
-							<span v-if="opt.rate_per_day && showCosts" class="text-muted small ml-1">
-								(Rate: {{ opt.rate_per_day.toFixed(2) }})
-							</span>
-						</div>
-						<div v-if="filteredOptions.length === 0" class="p-2 text-muted text-center small">No matches found</div>
-					</div>
+					</Teleport>
                 </div>
 			`
 		};

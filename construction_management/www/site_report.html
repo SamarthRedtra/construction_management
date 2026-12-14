@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+	<title>{{ title }}</title>
+	<style>
+		:root { --ink: #1f2933; --muted: #6b7785; --line: #e3e7ec; --bg: #f5f6f8; --card: #fff; --brand: #1d4ed8; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; }
+		* { box-sizing: border-box; }
+		body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+		header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 16px; }
+		header h1 { font-size: 17px; margin: 0; }
+		header .sub { color: var(--muted); font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+		main { max-width: 680px; margin: 0 auto; padding: 12px 12px 120px; }
+		.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+		.card h2 { font-size: 15px; margin: 0 0 10px; }
+		label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
+		input, textarea, select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+		textarea { min-height: 84px; resize: vertical; }
+		input:focus, textarea:focus, select:focus { outline: 2px solid #bfd3fb; border-color: var(--brand); }
+		.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+		.chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #eef2f7; }
+		.chip.Submitted { background: #dcfce7; color: var(--ok); }
+		.chip.Pending { background: #fef3c7; color: var(--warn); }
+		.chip.Missed { background: #fee2e2; color: var(--bad); }
+		.ro { background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--line); }
+		.line { display: grid; grid-template-columns: 1fr 76px 72px 36px; gap: 6px; margin-bottom: 8px; align-items: center; }
+		.line.oh { grid-template-columns: 120px 1fr 90px 36px; }
+		.line .x { border: 0; background: none; font-size: 20px; color: var(--muted); cursor: pointer; }
+		.erp { font-size: 14px; color: var(--muted); padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+		.add { margin-top: 4px; border: 1px dashed var(--brand); color: var(--brand); background: #fff; border-radius: 8px; padding: 9px; width: 100%; font: inherit; }
+		.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+		.photo { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; position: relative; }
+		.photo img { width: 100%; height: 120px; object-fit: cover; display: block; background: #eef2f7; }
+		.photo input { border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px; padding: 6px 8px; }
+		.photo .x { position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 999px; width: 26px; height: 26px; cursor: pointer; }
+		.flags { border-color: #fcd34d; background: #fffbeb; }
+		.flags ul { margin: 0; padding-left: 18px; }
+		.question { margin-bottom: 12px; }
+		.question label { color: var(--ink); font-weight: 600; }
+		.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 8px; justify-content: center; }
+		.bar button { flex: 1; max-width: 330px; font: inherit; font-weight: 600; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+		.bar button.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+		.bar button:disabled { opacity: .5; }
+		.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 84px; background: #111827; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 14px; max-width: 92vw; display: none; z-index: 10; }
+		.toast.bad { background: var(--bad); }
+		.list a { display: flex; justify-content: space-between; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+		.muted { color: var(--muted); font-size: 14px; }
+		.hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
+		@media (max-width: 420px) { .line { grid-template-columns: 1fr 64px 60px 30px; } .line.oh { grid-template-columns: 1fr 1fr; } .line.oh .desc { grid-column: 1 / -1; order: 3; } }
+	</style>
+</head>
+<body>
+	<header>
+		<h1 id="title">Site Daily Report</h1>
+		<div class="sub" id="subtitle"></div>
+	</header>
+	<main id="app"><p class="muted">Loading…</p></main>
+	<div class="bar" id="bar" hidden>
+		<button id="save">Save</button>
+		<button id="submit" class="primary">Submit report</button>
+	</div>
+	<div class="toast" id="toast"></div>
+	<datalist id="items"></datalist>
+
+	<script>
+	window.boot = {{ boot | tojson }};
+	(function () {
+		const API = "/api/method/construction_management.dpr_bot.api.";
+		const $ = (sel) => document.querySelector(sel);
+		let report = null;
+		let itemIndex = {};
+
+		function el(tag, attrs, children) {
+			const node = document.createElement(tag);
+			for (const [key, value] of Object.entries(attrs || {})) {
+				if (value === null || value === undefined || value === false) continue;
+				if (key === "text") node.textContent = value;
+				else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+				else node.setAttribute(key, value === true ? "" : value);
+			}
+			for (const child of [].concat(children || [])) if (child) node.append(child);
+			return node;
+		}
+
+		function toast(message, bad) {
+			const t = $("#toast");
+			t.textContent = message;
+			t.className = "toast" + (bad ? " bad" : "");
+			t.style.display = "block";
+			clearTimeout(toast.timer);
+			toast.timer = setTimeout(() => (t.style.display = "none"), bad ? 6000 : 3000);
+		}
+
+		function errorText(body) {
+			try {
+				if (body._server_messages) {
+					return JSON.parse(body._server_messages).map((m) => JSON.parse(m).message).join("\n").replace(/<[^>]+>/g, "");
+				}
+			} catch (e) {}
+			return body.exception || body.message || "Something went wrong";
+		}
+
+		async function call(method, args, isGet) {
+			const opts = { headers: { "X-Frappe-CSRF-Token": boot.csrf_token, Accept: "application/json" } };
+			let url = API + method;
+			if (isGet) {
+				url += "?" + new URLSearchParams(args || {}).toString();
+			} else {
+				opts.method = "POST";
+				opts.headers["Content-Type"] = "application/json";
+				opts.body = JSON.stringify(args || {});
+			}
+			const res = await fetch(url, opts);
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(errorText(body));
+			return body.message;
+		}
+
+		// ------------------------------------------------------------ landing list
+		async function showList() {
+			$("#title").textContent = "My site reports";
+			const rows = await call("my_site_reports", {}, true);
+			const app = $("#app");
+			app.innerHTML = "";
+			if (!rows.length) {
+				app.append(el("div", { class: "card" }, el("p", { class: "muted", text: "No site report is waiting for you." })));
+				return;
+			}
+			app.append(
+				el("div", { class: "card list" }, rows.map((r) =>
+					el("a", { href: "/site-report/" + encodeURIComponent(r.name) }, [
+						el("span", {}, [el("strong", { text: r.project_label }), el("div", { class: "muted", text: r.report_date_label })]),
+						el("span", { class: "chip " + r.status, text: r.status }),
+					])
+				))
+			);
+		}
+
+		// ------------------------------------------------------------ form
+		function numberField(key, label, hint) {
+			return el("div", {}, [
+				el("label", { for: key, text: label }),
+				el("input", { id: key, type: "number", inputmode: "numeric", min: "0", step: "1", value: report[key] ?? "", disabled: !report.can_edit }),
+				hint ? el("div", { class: "hint", text: hint }) : null,
+			]);
+		}
+
+		function textField(key, label, placeholder, rows) {
+			const area = el("textarea", { id: key, placeholder: placeholder || "", rows: rows || 3, disabled: !report.can_edit });
+			area.value = report[key] || "";
+			return el("div", {}, [el("label", { for: key, text: label }), area]);
+		}
+
+		function materialLine(line) {
+			const name = el("input", { list: "items", placeholder: "Material", value: line.item_name || "", class: "m-name" });
+			name.dataset.code = line.item_code || "";
+			name.addEventListener("input", () => onItemInput(name));
+			const qty = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "Qty", value: line.qty || "", class: "m-qty" });
+			const uom = el("input", { placeholder: "Unit", value: line.uom || "", class: "m-uom" });
+			const row = el("div", { class: "line" }, [name, qty, uom]);
+			row.append(el("button", { class: "x", type: "button", title: "Remove", text: "×", onclick: () => row.remove() }));
+			return row;
+		}
+
+		let searchTimer;
+		function onItemInput(input) {
+			const picked = itemIndex[input.value];
+			if (picked) {
+				input.dataset.code = picked.item_code;
+				const uom = input.parentElement.querySelector(".m-uom");
+				if (uom && !uom.value) uom.value = picked.stock_uom || "";
+				return;
+			}
+			input.dataset.code = "";
+			clearTimeout(searchTimer);
+			const txt = input.value.trim();
+			if (txt.length < 2) return;
+			searchTimer = setTimeout(async () => {
+				const rows = await call("search_items", { txt }, true).catch(() => []);
+				const list = $("#items");
+				list.innerHTML = "";
+				for (const r of rows) {
+					const label = r.item_name + (r.item_name !== r.item_code ? " (" + r.item_code + ")" : "");
+					itemIndex[label] = r;
+					list.append(el("option", { value: label }));
+				}
+			}, 250);
+		}
+
+		function overheadLine(line) {
+			const cat = el("select", { class: "o-cat" }, report.overhead_categories.map((c) => el("option", { value: c, text: c, selected: c === line.category })));
+			const desc = el("input", { placeholder: "Description", value: line.description || "", class: "o-desc desc" });
+			const amount = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "AED", value: line.amount || "", class: "o-amount" });
+			const row = el("div", { class: "line oh" }, [cat, desc, amount]);
+			row.append(el("button", { class: "x", type: "button", title: "Remove", text: "×", onclick: () => row.remove() }));
+			return row;
+		}
+
+		function photoTile(photo) {
+			const src = photo.preview || (photo.file
+				? API + "site_photo?" + new URLSearchParams({ name: report.name, file: photo.file })
+				: photo.image);
+			const caption = el("input", { placeholder: "Caption", value: photo.caption || "" });
+			const tile = el("div", { class: "photo" }, [el("img", { src, alt: photo.caption || "Site photo", loading: "lazy" }), caption]);
+			tile.dataset.image = photo.image;
+			if (report.can_edit) tile.append(el("button", { class: "x", type: "button", text: "×", title: "Remove", onclick: () => tile.remove() }));
+			return tile;
+		}
+
+		async function uploadPhotos(files, grid) {
+			for (const file of files) {
+				const form = new FormData();
+				form.append("name", report.name);
+				form.append("file", file, file.name);
+				try {
+					const res = await fetch(API + "upload_site_photo", { method: "POST", headers: { "X-Frappe-CSRF-Token": boot.csrf_token, Accept: "application/json" }, body: form });
+					const body = await res.json().catch(() => ({}));
+					if (!res.ok) throw new Error(errorText(body));
+					grid.append(photoTile({ ...body.message, preview: URL.createObjectURL(file) }));
+				} catch (e) {
+					toast(file.name + ": " + e.message, true);
+				}
+			}
+		}
+
+		function collect() {
+			const data = {};
+			for (const key of ["staff_on_site", "labour_worked", "subcontractor_workers"]) data[key] = $("#" + key).value;
+			for (const key of ["equipment_used", "work_done", "plan_for_tomorrow", "blockers", "needs_from_office"]) data[key] = $("#" + key).value;
+			data.materials = [...document.querySelectorAll("#materials .line")].map((row) => ({
+				item_name: row.querySelector(".m-name").value,
+				item_code: row.querySelector(".m-name").dataset.code || null,
+				qty: row.querySelector(".m-qty").value,
+				uom: row.querySelector(".m-uom").value,
+			}));
+			data.overheads = [...document.querySelectorAll("#overheads .line")].map((row) => ({
+				category: row.querySelector(".o-cat").value,
+				description: row.querySelector(".o-desc").value,
+				amount: row.querySelector(".o-amount").value,
+			}));
+			data.answers = {};
+			for (const area of document.querySelectorAll("#questions textarea")) data.answers[area.dataset.key] = area.value;
+			data.photos = [...document.querySelectorAll("#photos .photo")].map((tile) => ({
+				image: tile.dataset.image,
+				caption: tile.querySelector("input").value,
+			}));
+			return data;
+		}
+
+		function render() {
+			$("#title").textContent = report.project_label;
+			const sub = $("#subtitle");
+			sub.innerHTML = "";
+			sub.append(
+				el("span", { text: report.report_date_label }),
+				el("span", { class: "chip " + report.status, text: report.status }),
+				report.status === "Pending" ? el("span", { text: "Please submit before " + report.deadline }) : null,
+				report.submitted_by ? el("span", { text: "by " + report.submitted_by }) : null,
+			);
+
+			const app = $("#app");
+			app.innerHTML = "";
+
+			const questions = report.checks.filter((c) => c.question);
+			if (questions.length) {
+				app.append(el("div", { class: "card flags", id: "questions" }, [
+					el("h2", { text: "Questions from the DPR Assistant" }),
+					...questions.map((c, i) => {
+						const answer = el("textarea", { rows: 2, placeholder: "Your answer", disabled: !report.can_edit });
+						answer.value = c.answer || "";
+						answer.dataset.key = c.key;
+						const notes = {
+							"Not Clear": "Not clear yet: please give the specific reason (which work, where, why).",
+							"Escalated": "Sent to management: you can still answer here.",
+							"Resolved": "Closed by management.",
+						};
+						return el("div", { class: "question" }, [
+							el("div", { class: "muted", text: (i + 1) + ". " + c.detail }),
+							el("label", { text: c.question }),
+							answer,
+							notes[c.answer_status] ? el("div", { class: "muted", text: "⚠️ " + notes[c.answer_status] }) : null,
+						]);
+					}),
+				]));
+			}
+			const warnings = report.checks.filter((c) => !c.question && c.severity === "Warning");
+			if (warnings.length) {
+				app.append(el("div", { class: "card flags" }, [
+					el("h2", { text: "Please check" }),
+					el("ul", {}, warnings.map((c) => el("li", { text: c.detail }))),
+				]));
+			}
+
+			app.append(el("div", { class: "card" }, [
+				el("h2", { text: "Manpower" }),
+				el("label", { text: "Workers on the Daily Roster" }),
+				el("div", { class: "ro", text: report.roster ? String(report.roster_workers) : "No roster entered for today" }),
+				el("div", { class: "grid" }, [
+					numberField("labour_worked", "Labour worked *", "Labourers who actually worked"),
+					numberField("subcontractor_workers", "Subcontractor workers"),
+				]),
+				numberField("staff_on_site", "Staff on site", "Engineers, supervisors, foremen"),
+				textField("equipment_used", "Equipment used", "e.g. 1 boom lift, 2 scaffolding sets", 2),
+			]));
+
+			app.append(el("div", { class: "card" }, [
+				el("h2", { text: "Work done" }),
+				textField("work_done", "Work done today *", "Areas, floors, activities and quantities completed today", 4),
+				textField("plan_for_tomorrow", "Plan for tomorrow", "", 2),
+			]));
+
+			const erp = report.materials.filter((m) => m.source === "Issued in ERP");
+			const site = report.materials.filter((m) => m.source !== "Issued in ERP");
+			const materials = el("div", { id: "materials" }, site.map(materialLine));
+			app.append(el("div", { class: "card" }, [
+				el("h2", { text: "Material consumed" }),
+				erp.length ? el("div", {}, [
+					el("div", { class: "muted", text: "Issued in the ERP today" }),
+					...erp.map((m) => el("div", { class: "erp" }, [el("span", { text: m.item_name || m.item_code }), el("span", { text: m.qty + " " + (m.uom || "") })])),
+					el("label", { text: "Other material used on site" }),
+				]) : el("div", { class: "hint", text: "No material issue in the ERP today. Add what was used on site." }),
+				materials,
+				report.can_edit ? el("button", { class: "add", type: "button", text: "+ Add material", onclick: () => materials.append(materialLine({})) }) : null,
+			]));
+
+			const overheads = el("div", { id: "overheads" }, report.overheads.map(overheadLine));
+			app.append(el("div", { class: "card" }, [
+				el("h2", { text: "Overheads" }),
+				el("div", { class: "hint", text: "Transport, equipment hire, fuel, food, tools… paid for this site today" }),
+				overheads,
+				report.can_edit ? el("button", { class: "add", type: "button", text: "+ Add overhead", onclick: () => overheads.append(overheadLine({ category: "Transport" })) }) : null,
+			]));
+
+			app.append(el("div", { class: "card" }, [
+				el("h2", { text: "Issues" }),
+				textField("blockers", "Blockers / problems", "Anything stopping or slowing work", 3),
+				textField("needs_from_office", "Needed from office", "Material, manpower, drawings, approvals…", 2),
+			]));
+
+			const grid = el("div", { id: "photos", class: "photos" }, report.photos.map(photoTile));
+			const picker = el("input", { type: "file", accept: "image/*", multiple: true, capture: "environment", hidden: true });
+			picker.addEventListener("change", async () => { await uploadPhotos([...picker.files], grid); picker.value = ""; });
+			app.append(el("div", { class: "card" }, [
+				el("h2", { text: "Photos" }),
+				grid,
+				report.can_edit ? el("button", { class: "add", type: "button", text: "📷 Add photos", onclick: () => picker.click() }) : null,
+				picker,
+			]));
+
+			const bar = $("#bar");
+			bar.hidden = !report.can_edit;
+			$("#submit").textContent = report.status === "Submitted" ? "Update report" : "Submit report";
+			$("#save").hidden = report.status === "Submitted";
+		}
+
+		async function send(method) {
+			for (const b of document.querySelectorAll(".bar button")) b.disabled = true;
+			try {
+				report = await call(method, { name: report.name, data: collect() });
+				render();
+				toast(method === "submit_site_report" ? "Report submitted ✅" : "Saved");
+				window.scrollTo({ top: 0, behavior: "smooth" });
+			} catch (e) {
+				toast(e.message, true);
+			} finally {
+				for (const b of document.querySelectorAll(".bar button")) b.disabled = false;
+			}
+		}
+
+		$("#save").addEventListener("click", () => send("save_site_report"));
+		$("#submit").addEventListener("click", () => send("submit_site_report"));
+
+		(async function start() {
+			try {
+				if (!boot.report) return await showList();
+				report = await call("get_site_report", { name: boot.report }, true);
+				render();
+			} catch (e) {
+				$("#app").innerHTML = "";
+				$("#app").append(el("div", { class: "card" }, el("p", { text: e.message })));
+			}
+		})();
+	})();
+	</script>
+</body>
+</html>

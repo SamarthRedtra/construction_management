@@ -138,6 +138,7 @@ class TestProcurementRevisions(UnitTestCase):
 		procurement_insights._ledger_scope("", "", "", "", "", "")
 		require.assert_called_once_with(procurement_insights.LEDGER_ROLES)
 		self.assertNotIn("Purchase User", procurement_insights.LEDGER_ROLES)
+		self.assertIn("Stock Manager", procurement_insights.LEDGER_ROLES)
 
 	@patch("construction_management.api.procurement_insights._require")
 	@patch("construction_management.api.procurement_insights._company", return_value="MRG")

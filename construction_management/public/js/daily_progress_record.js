@@ -365,7 +365,8 @@ frappe.ui.form.on('DPR Material', {
 				args: {
 					warehouse: row.warehouse,
 					item_code: row.item_code,
-					qty: row.qty || 1
+					qty: row.qty || 1,
+					posting_date: frm.doc.date
 				},
 				callback: function (r) {
 					if (r.message && !r.message.is_valid) {
@@ -382,7 +383,8 @@ frappe.ui.form.on('DPR Material', {
 				method: 'construction_management.api.dpr_utils.get_bin_snapshot',
 				args: {
 					warehouse: row.warehouse,
-					item_code: row.item_code
+					item_code: row.item_code,
+					posting_date: frm.doc.date
 				},
 				callback: function (r) {
 					if (!r.message) return;
@@ -409,7 +411,8 @@ frappe.ui.form.on('DPR Material', {
 				args: {
 					warehouse: row.warehouse,
 					item_code: row.item_code,
-					qty: row.qty
+					qty: row.qty,
+					posting_date: frm.doc.date
 				},
 				callback: function (r) {
 					if (r.message && !r.message.is_valid) {

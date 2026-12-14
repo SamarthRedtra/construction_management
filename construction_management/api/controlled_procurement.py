@@ -28,6 +28,7 @@ ACCOUNT_ROLES = {"Accounts User", "Accounts Manager"}
 CATALOG_CEO_USERS = {"faraaz@mrggroup.ae", "salman@mrggroup.ae"}
 CATALOG_ROLES = PURCHASE_ROLES | STOCK_ROLES | ACCOUNT_ROLES
 OPENING_STOCK_ROLES = ACCOUNT_ROLES | ADMIN_ROLES
+LEDGER_ROLES = ACCOUNT_ROLES | ADMIN_ROLES | {"Stock Manager"}
 STOCKABLE = "Stockable"
 CONSUMABLE = "Consumable"
 STOCK_TYPES = {STOCKABLE, CONSUMABLE}
@@ -705,7 +706,7 @@ def get_workspace_context() -> dict:
 		"can_approve_lpo_ceo": bool(roles.intersection(ADMIN_ROLES)),
 		"can_override_lpo": "System Manager" in roles,
 		"can_view_insights": bool(roles.intersection(CATALOG_ROLES)),
-		"can_view_stock_ledger": bool(roles.intersection(ACCOUNT_ROLES | ADMIN_ROLES)),
+		"can_view_stock_ledger": bool(roles.intersection(LEDGER_ROLES)),
 		"boq_allocation_mode": _boq_allocation_mode(company),
 		"default_delivery_contact": default_delivery_contact(company),
 		"can_email_purchase_order": frappe.has_permission("Purchase Order", "email"),
@@ -4033,6 +4034,17 @@ def _workspace_only() -> bool:
 	return bool(cint(frappe.conf.get("controlled_procurement_workspace_only")))
 
 
+def before_submit_stock_entry(doc, method=None) -> None:
+	"""Refuse a controlled transfer the source warehouse cannot cover.
+
+	Drafts stay saveable before stock arrives. The validate hook still sees
+	docstatus 0, so the check has to run on before_submit.
+	"""
+	if not cint(doc.get("controlled_procurement")) or doc.purpose != "Material Transfer":
+		return
+	_validate_transfer_stock(doc)
+
+
 def validate_transaction(doc, method=None) -> None:
 	from_workspace = getattr(doc.flags, "controlled_procurement_api", False)
 	if doc.is_new() and not from_workspace:
@@ -4049,10 +4061,6 @@ def validate_transaction(doc, method=None) -> None:
 	multi_site_receipt = doc.doctype == "Purchase Receipt" and _is_multi_site_receipt(doc.get("items") or [])
 	if transfer:
 		_validate_transfer_warehouses(doc.company, doc.from_warehouse, doc.to_warehouse)
-		# Drafts may be saved short so the storekeeper can record a transfer before stock arrives;
-		# submitting needs the stock.
-		if doc.docstatus == 1:
-			_validate_transfer_stock(doc)
 	else:
 		_validate_allocation(
 			{field: doc.get(field) for field in ALLOCATION_FIELDS},

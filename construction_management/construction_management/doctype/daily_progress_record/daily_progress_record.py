@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, getdate
 from construction_management.api.budget_control import validate_dpr_budget
+from construction_management.api.dpr_utils import stock_qty_as_of
 
 
 class DailyProgressRecord(Document):
@@ -103,12 +104,8 @@ class DailyProgressRecord(Document):
 			if not row.warehouse:
 				continue
 			
-			# Get available stock in warehouse
-			available_qty = frappe.db.get_value(
-				"Bin",
-				{"warehouse": row.warehouse, "item_code": row.item_code},
-				"actual_qty"
-			) or 0
+			# Ledger balance at the end of the DPR date, not the live Bin.
+			available_qty = stock_qty_as_of(row.item_code, row.warehouse, self.date)
 			
 			requested_qty = flt(row.qty)
 			

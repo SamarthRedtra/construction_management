@@ -10,12 +10,11 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, today
 
 from construction_management.api.controlled_procurement import (
-	ACCOUNT_ROLES, ADMIN_ROLES, CATALOG_ROLES, _active_company, _allowed_companies, _controlled_doc, _require,
+	CATALOG_ROLES, LEDGER_ROLES, _active_company, _allowed_companies, _controlled_doc, _require,
 )
 
 
 INSIGHT_ROLES = CATALOG_ROLES
-LEDGER_ROLES = ACCOUNT_ROLES | ADMIN_ROLES
 
 INSIGHT_METRICS = (
 	"ordered",

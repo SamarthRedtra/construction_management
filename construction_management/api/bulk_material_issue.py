@@ -578,7 +578,13 @@ def _group_rows_by_source(rows):
 	return grouped
 
 
-def _create_material_issue_for_source(source_rows, submit=True, posting_date_override=None, stock_entry_type=None):
+def _create_material_issue_for_source(
+	source_rows,
+	submit=True,
+	posting_date_override=None,
+	posting_time_override=None,
+	stock_entry_type=None,
+):
 	if not source_rows:
 		return None
 
@@ -604,10 +610,13 @@ def _create_material_issue_for_source(source_rows, submit=True, posting_date_ove
 	se.company = company
 	se.posting_date = posting_date
 	se.set_posting_time = 1
-	if getdate(posting_date) == source_posting_date:
+	if posting_time_override:
+		# Same timestamp as the source. ERPNext orders equal timestamps by creation, and this
+		# issue is created after the source ledger row, so it posts just after the receipt.
+		se.posting_time = posting_time_override
+	elif getdate(posting_date) == source_posting_date:
 		# Left unset, the issue gets the submit time, which on a backdated source can fall before
-		# the source and find no stock. With the same timestamp ERPNext orders by creation, so the
-		# issue always posts right after its source.
+		# the source and find no stock.
 		se.posting_time = _get_source_posting_time(first["source_doctype"], first["source_name"])
 	se.project = first.get("project")
 

@@ -44,7 +44,55 @@ def after_migrate():
 	setup_advanced_general_ledger()
 	create_controlled_procurement_fields()
 	create_controlled_procurement_permissions()
+	ensure_dpr_bot()
 	frappe.db.commit()
+
+
+def ensure_dpr_bot():
+	"""Raven Bot used by the DPR Assistant (plain bot, not an AI bot)."""
+	from construction_management.dpr_bot.engine import BOT_NAME
+
+	if "raven" not in frappe.get_installed_apps() or not frappe.db.exists("DocType", "Raven Bot"):
+		return
+	_dpr_bot_setting_defaults()
+	if frappe.db.exists("Raven Bot", BOT_NAME):
+		return
+	try:
+		frappe.get_doc(
+			{
+				"doctype": "Raven Bot",
+				"bot_name": BOT_NAME,
+				"description": "Asks site engineers for the daily site report, follows up and reports to the CEO.",
+				"is_ai_bot": 0,
+			}
+		).insert(ignore_permissions=True)
+	except Exception:
+		frappe.log_error(title="DPR Assistant: could not create the Raven Bot")
+
+
+def _dpr_bot_setting_defaults():
+	"""Store the DocType defaults on the Single the first time (a Single has no row until saved)."""
+	if not frappe.db.exists("DocType", "DPR Bot Settings"):
+		return
+	defaults = {
+		"bot": "DPR Assistant",
+		"pilot_mode": 1,
+		"require_roster": 1,
+		"ask_time": "17:00:00",
+		"follow_up_times": "18:30, 20:00",
+		"escalate_on_last_follow_up": 1,
+		"ceo_report_time": "21:00:00",
+		"ask_for_explanations": 1,
+		"baseline_days": 14,
+		"spike_factor": 2,
+		"roster_tolerance_percent": 20,
+	}
+	for field, value in defaults.items():
+		stored = frappe.db.sql(
+			"select value from `tabSingles` where doctype = 'DPR Bot Settings' and field = %s", field
+		)
+		if not stored or stored[0][0] in (None, ""):
+			frappe.db.set_single_value("DPR Bot Settings", field, value)
 
 
 def setup_accounting_dimensions():
@@ -89,7 +137,7 @@ def create_boq_custom_fields():
 			"insert_after": "retention_percentage",
 			"description": "Site warehouse for material tracking. Required when Progressive BOQ is enabled.",
 			"depends_on": "eval:doc.enable_progressive_boq",
-			"mandatory_depends_on": "eval:doc.enable_progressive_boq && doc.!doc.__islocal"
+			"mandatory_depends_on": "eval:doc.enable_progressive_boq && !doc.__islocal"
 		},
 		{
 			"dt": "Project",
@@ -225,12 +273,12 @@ def create_controlled_procurement_fields():
 		{
 			"dt": "Stock Entry", "fieldname": "custom_source_purchase_receipt",
 			"label": "Source Purchase Receipt", "fieldtype": "Link", "options": "Purchase Receipt",
-			"insert_after": "controlled_procurement", "read_only": 1, "unique": 1, "no_copy": 1,
+			"insert_after": "controlled_procurement", "read_only": 1, "unique": 0, "no_copy": 1,
 		},
 		{
 			"dt": "Stock Entry", "fieldname": "custom_source_material_transfer",
 			"label": "Source Material Transfer", "fieldtype": "Link", "options": "Stock Entry",
-			"insert_after": "custom_source_purchase_receipt", "read_only": 1, "unique": 1, "no_copy": 1,
+			"insert_after": "custom_source_purchase_receipt", "read_only": 1, "unique": 0, "no_copy": 1,
 		},
 		{
 			"dt": "Company", "fieldname": "controlled_service_expense_account",

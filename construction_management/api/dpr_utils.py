@@ -197,19 +197,71 @@ def get_employee_with_rate(employee: str) -> dict:
 	return get_employee_rate_optimized(employee)
 
 
+def stock_qty_as_of(item_code: str, warehouse: str, posting_date=None, posting_time=None) -> float:
+	"""Ledger quantity on or before a timestamp.
+
+	Bin.actual_qty is the live balance and stays stale until a repost finishes.
+	"""
+	if not item_code or not warehouse:
+		return 0
+	balances = stock_balances_as_of(warehouse, posting_date, posting_time, item_code=item_code)
+	return flt(balances.get(item_code))
+
+
+def stock_balances_as_of(warehouse: str, posting_date=None, posting_time=None, item_code: str | None = None) -> dict:
+	"""Map item code to the sum of non-cancelled ledger qty in one warehouse."""
+	if not warehouse:
+		return {}
+	as_of = _stock_as_of_datetime(posting_date, posting_time)
+	conditions = ["warehouse = %s", "is_cancelled = 0"]
+	params: list = [warehouse]
+	if item_code:
+		conditions.append("item_code = %s")
+		params.append(item_code)
+	if as_of:
+		conditions.append("posting_datetime <= %s")
+		params.append(as_of)
+	rows = frappe.db.sql(
+		f"""select item_code, sum(actual_qty) as qty
+		from `tabStock Ledger Entry`
+		where {" and ".join(conditions)}
+		group by item_code""",
+		tuple(params),
+		as_dict=True,
+	)
+	return {row.item_code: flt(row.qty) for row in rows}
+
+
+def _stock_as_of_datetime(posting_date, posting_time):
+	if not posting_date:
+		return None
+	from erpnext.stock.utils import get_combine_datetime
+
+	return get_combine_datetime(posting_date, posting_time or "23:59:59.999999")
+
+
 @frappe.whitelist()
-def get_bin_snapshot(warehouse: str, item_code: str) -> dict:
+def get_bin_snapshot(warehouse: str, item_code: str, posting_date: str | None = None) -> dict:
 	"""
 	Get warehouse stock snapshot for an item (on-hand, reserved, projected, valuation).
+
+	On-hand is the ledger sum up to posting_date (end of that day), not Bin.actual_qty.
 	"""
 	if not warehouse or not item_code:
 		return {}
-	return frappe.db.get_value(
+	snapshot = frappe.db.get_value(
 		"Bin",
 		{"warehouse": warehouse, "item_code": item_code},
 		["actual_qty", "reserved_qty", "projected_qty", "valuation_rate"],
 		as_dict=True
-	) or {}
+	) or {
+		"actual_qty": 0,
+		"reserved_qty": 0,
+		"projected_qty": 0,
+		"valuation_rate": 0,
+	}
+	snapshot["actual_qty"] = stock_qty_as_of(item_code, warehouse, posting_date)
+	return snapshot
 
 
 @frappe.whitelist()
@@ -747,34 +799,32 @@ def get_warehouse_items_with_stock(warehouse: str) -> list:
 
 
 @frappe.whitelist()
-def validate_material_stock(warehouse: str, item_code: str, qty: float) -> dict:
+def validate_material_stock(warehouse: str, item_code: str, qty: float, posting_date: str | None = None) -> dict:
 	"""
 	Whitelisted API for real-time stock validation.
 	Used by the frontend to show warnings during DPR entry.
+
+	Available qty is the ledger balance at the end of posting_date, not the Bin.
 	
 	Returns:
-		dict: { "is_valid": bool, "message": str }
+		dict: { "is_valid": bool, "message": str, "available_qty": float }
 	"""
 	if not warehouse or not item_code:
 		return {"is_valid": True}
 	
-	actual_qty = frappe.db.get_value(
-		"Bin",
-		{"warehouse": warehouse, "item_code": item_code},
-		"actual_qty"
-	) or 0
-	
+	actual_qty = stock_qty_as_of(item_code, warehouse, posting_date)
 	requested_qty = flt(qty)
 	
-	if flt(actual_qty) < requested_qty:
+	if actual_qty < requested_qty:
 		return {
 			"is_valid": False,
+			"available_qty": actual_qty,
 			"message": _("Insufficient stock for {0} in {1}. Available: {2}, Requested: {3}").format(
-				item_code, warehouse, flt(actual_qty), requested_qty
+				item_code, warehouse, actual_qty, requested_qty
 			)
 		}
 	
-	return {"is_valid": True}
+	return {"is_valid": True, "available_qty": actual_qty}
 @frappe.whitelist()
 def get_project_sites_list(project: str) -> list:
 	"""Get all sites for a project"""

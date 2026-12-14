@@ -8,7 +8,7 @@ from __future__ import annotations
 import frappe
 from frappe.utils import flt, strip_html, today
 
-from construction_management.api.dpr_utils import get_employees_with_rates
+from construction_management.api.dpr_utils import get_employees_with_rates, stock_balances_as_of
 
 EMPTY_DAY_TOTALS = {
 	"labour_cost": 0,
@@ -113,25 +113,25 @@ def get_overhead_accounts(company: str | None = None) -> list:
 	return accounts
 
 
-def get_materials(project: str | None = None) -> list:
+def get_materials(project: str | None = None, date: str | None = None) -> list:
 	if not project:
 		return []
 	warehouse = frappe.db.get_value("Project", project, "site_location")
 	if not warehouse:
 		return []
 
-	bin_items = frappe.get_all(
-		"Bin",
-		filters={"warehouse": warehouse, "actual_qty": [">", 0]},
-		fields=["item_code", "actual_qty", "valuation_rate"],
-	)
-	if not bin_items:
+	# Match Stock Balance: the ledger sum, including negatives. Exact zeros stay off the list.
+	balances = {
+		item_code: qty
+		for item_code, qty in stock_balances_as_of(warehouse, date).items()
+		if flt(qty) != 0
+	}
+	if not balances:
 		return []
 
-	qty_map = {row.item_code: row for row in bin_items}
 	items = frappe.get_all(
 		"Item",
-		filters={"name": ["in", list(qty_map)], "disabled": 0},
+		filters={"name": ["in", list(balances)], "disabled": 0},
 		fields=[
 			"name",
 			"item_name",
@@ -141,12 +141,17 @@ def get_materials(project: str | None = None) -> list:
 			"controlled_procurement_catalog",
 		],
 	)
-	for item in items:
-		bin_row = qty_map.get(item.name)
-		item["balance"] = flt(bin_row.actual_qty) if bin_row else 0
-		item["valuation_rate"] = flt(item.valuation_rate) or flt(
-			bin_row.valuation_rate if bin_row else 0
+	rates = {
+		row.item_code: row.valuation_rate
+		for row in frappe.get_all(
+			"Bin",
+			filters={"warehouse": warehouse, "item_code": ["in", list(balances)]},
+			fields=["item_code", "valuation_rate"],
 		)
+	}
+	for item in items:
+		item["balance"] = flt(balances.get(item.name))
+		item["valuation_rate"] = flt(item.valuation_rate) or flt(rates.get(item.name))
 	return items
 
 

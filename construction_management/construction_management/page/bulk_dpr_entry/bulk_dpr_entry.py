@@ -42,7 +42,7 @@ def get_master_data(project: str = None, company: str = None, date: str = None) 
 		"boq_items": get_boq_items_with_balance(project),
 		"sites": get_project_sites(project),
 		"employees": get_employees_with_rates(),
-		"materials": get_materials(project),
+		"materials": get_materials(project, date),
 		"assets": load_project_assets(project, date),
 		"overhead_accounts": get_overhead_accounts(project_company),
 		"help_video_url": help_video_url,
