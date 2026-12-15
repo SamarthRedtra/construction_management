@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, getdate
 from construction_management.api.budget_control import validate_dpr_budget
-from construction_management.api.dpr_utils import stock_qty_as_of
+from construction_management.api.dpr_utils import stock_qty_as_of, sync_ledger_qty
 
 
 class DailyProgressRecord(Document):
@@ -96,7 +96,8 @@ class DailyProgressRecord(Document):
 			return
 		
 		errors = []
-		
+		claimed = {}
+
 		for row in self.materials:
 			if not row.item_code or not row.qty or flt(row.qty) <= 0:
 				continue
@@ -105,9 +106,12 @@ class DailyProgressRecord(Document):
 				continue
 			
 			# Ledger balance at the end of the DPR date, not the live Bin.
-			available_qty = stock_qty_as_of(row.item_code, row.warehouse, self.date)
-			
+			key = (row.item_code, row.warehouse)
+			if key not in claimed:
+				claimed[key] = stock_qty_as_of(row.item_code, row.warehouse, self.date)
+			available_qty = claimed[key]
 			requested_qty = flt(row.qty)
+			claimed[key] = flt(available_qty) - requested_qty
 			
 			if flt(available_qty) < requested_qty:
 				errors.append(
@@ -344,6 +348,9 @@ class DailyProgressRecord(Document):
 		doc.posting_date = self.date
 		if doc.meta.has_field("set_posting_time"):
 			doc.set_posting_time = 1
+		# Same cutoff as the stock check. An empty time is stored as midnight, before that day's receipts.
+		if doc.doctype == "Stock Entry" and doc.meta.has_field("posting_time"):
+			doc.posting_time = "23:59:59.999999"
 	
 	def create_stock_entries(self):
 		"""Create Stock Entries for materials"""
@@ -358,8 +365,11 @@ class DailyProgressRecord(Document):
 				continue
 			
 			if not row.warehouse:
-				frappe.msgprint(_("Skipping material {0} - no warehouse specified").format(row.item_code), indicator="orange")
-				continue
+				frappe.throw(
+					_("Cannot submit this DPR. {0} has stock to issue but no warehouse, so the material issue was not created.").format(
+						row.item_code
+					)
+				)
 			
 			try:
 				se = frappe.new_doc("Stock Entry")
@@ -389,6 +399,19 @@ class DailyProgressRecord(Document):
 				
 				se.insert()
 				se.submit()
+				if se.docstatus != 1:
+					frappe.throw(
+						_("Cannot submit this DPR. The material issue for {0} did not submit.").format(row.item_code)
+					)
+				# The queued repost does not run while the scheduler is off, so correct the quantity now.
+				synced = set()
+				for detail in se.items:
+					warehouse = detail.s_warehouse or detail.t_warehouse
+					key = (detail.item_code, warehouse)
+					if not detail.item_code or not warehouse or key in synced:
+						continue
+					synced.add(key)
+					sync_ledger_qty(detail.item_code, warehouse)
 				row.db_set("stock_entry", se.name)
 				stock_entry_names.append(se.name)
 				

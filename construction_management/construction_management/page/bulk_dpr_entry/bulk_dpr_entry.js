@@ -367,16 +367,6 @@ class BulkDPREntry {
 					}
 				};
 
-				const refreshAssetsForDate = async () => {
-					const r = await frappe.call({
-						method: `${PAGE_METHOD}.get_project_assets_with_rates`,
-						args: { project: project.value, date: date.value }
-					});
-					if (r.message) {
-						masterData.value = { ...masterData.value, assets: r.message };
-					}
-				};
-
 				const fetchData = async (page = 1, reloadMasters = false) => {
 					if (!project.value) return;
 					loading.value = true;
@@ -516,9 +506,9 @@ class BulkDPREntry {
 
 							if (errors.length) {
 								frappe.msgprint({
-									title: __('Some DPRs failed'),
+									title: submit ? __('DPR was not submitted') : __('Some DPRs failed'),
 									message: errors.join('<br>'),
-									indicator: 'orange'
+									indicator: 'red'
 								});
 							}
 
@@ -759,7 +749,7 @@ class BulkDPREntry {
 					loading.value = true;
 					currentPage.value = 1;
 					try {
-						await refreshAssetsForDate();
+						await fetchMasters();
 						await fetchDayRows(1);
 					} catch (e) {
 						console.error(e);

@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 
 @frappe.whitelist()
@@ -204,12 +204,61 @@ def stock_qty_as_of(item_code: str, warehouse: str, posting_date=None, posting_t
 	"""
 	if not item_code or not warehouse:
 		return 0
+	# Heal qty_after and Bin before the check. A backdated issue leaves both stale.
+	sync_ledger_qty(item_code, warehouse)
 	balances = stock_balances_as_of(warehouse, posting_date, posting_time, item_code=item_code)
 	return flt(balances.get(item_code))
 
 
 def stock_balances_as_of(warehouse: str, posting_date=None, posting_time=None, item_code: str | None = None) -> dict:
-	"""Map item code to the sum of non-cancelled ledger qty in one warehouse."""
+	"""Map item code to the ledger balance in one warehouse.
+
+	A stock reconciliation sets the balance. Summing actual_qty misses that and
+	treats a zeroed item as still in stock.
+	"""
+	balances: dict[str, float] = {}
+	for code, rows in _ledger_rows(warehouse, posting_date, posting_time, item_code).items():
+		balances[code] = fold_ledger_qty(rows)
+	return balances
+
+
+def fold_ledger_qty(rows) -> float:
+	"""Running quantity. A stock reconciliation replaces the balance; other rows add actual_qty."""
+	balance = 0.0
+	for row in rows:
+		if _is_quantity_reset(row):
+			balance = flt(row.qty_after_transaction)
+		else:
+			balance += flt(row.actual_qty)
+		row.balance = balance
+	return flt(balance)
+
+
+def sync_ledger_qty(item_code: str, warehouse: str) -> float:
+	"""Rewrite qty_after_transaction and Bin.actual_qty from the ledger.
+
+	A backdated issue queues Repost Item Valuation and leaves the balance stale
+	while that job is waiting. The quantity is corrected here, in the same request.
+	"""
+	rows = _ledger_rows(warehouse, item_code=item_code).get(item_code) or []
+	balance = fold_ledger_qty(rows)
+	for row in rows:
+		if abs(flt(row.qty_after_transaction) - flt(row.balance)) > 0.0001:
+			frappe.db.set_value(
+				"Stock Ledger Entry", row.name, "qty_after_transaction", row.balance, update_modified=False
+			)
+	current = frappe.db.get_value(
+		"Bin",
+		{"item_code": item_code, "warehouse": warehouse},
+		["name", "actual_qty"],
+		as_dict=True,
+	)
+	if current and abs(flt(current.actual_qty) - balance) > 0.0001:
+		frappe.db.set_value("Bin", current.name, "actual_qty", balance, update_modified=False)
+	return balance
+
+
+def _ledger_rows(warehouse: str, posting_date=None, posting_time=None, item_code: str | None = None) -> dict:
 	if not warehouse:
 		return {}
 	as_of = _stock_as_of_datetime(posting_date, posting_time)
@@ -222,14 +271,22 @@ def stock_balances_as_of(warehouse: str, posting_date=None, posting_time=None, i
 		conditions.append("posting_datetime <= %s")
 		params.append(as_of)
 	rows = frappe.db.sql(
-		f"""select item_code, sum(actual_qty) as qty
+		f"""select name, item_code, voucher_type, actual_qty, qty_after_transaction,
+			ifnull(is_adjustment_entry, 0) as is_adjustment_entry
 		from `tabStock Ledger Entry`
 		where {" and ".join(conditions)}
-		group by item_code""",
+		order by item_code, posting_datetime, creation""",
 		tuple(params),
 		as_dict=True,
 	)
-	return {row.item_code: flt(row.qty) for row in rows}
+	grouped: dict[str, list] = {}
+	for row in rows:
+		grouped.setdefault(row.item_code, []).append(row)
+	return grouped
+
+
+def _is_quantity_reset(row) -> bool:
+	return row.voucher_type == "Stock Reconciliation" and not cint(row.get("is_adjustment_entry"))
 
 
 def _stock_as_of_datetime(posting_date, posting_time):

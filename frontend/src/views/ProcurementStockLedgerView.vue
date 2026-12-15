@@ -21,6 +21,10 @@ const page = ref(1)
 const exporting = ref(false)
 const resolvedWarehouses = ref([])
 
+function formatTime(value) {
+	return value ? String(value).slice(0, 5) : ""
+}
+
 function resetToFirstPage() {
 	if (page.value !== 1) page.value = 1
 	else load()
@@ -90,7 +94,7 @@ onMounted(() => load())
 		<thead><tr><th>Date</th><th>Item</th><th>Item group</th><th>Warehouse</th><th>Project</th><th>Voucher</th><th class="num">In</th><th class="num">Out</th><th class="num">Movement value</th><th class="num">Balance qty</th><th class="num">Balance value</th></tr></thead>
 		<tbody>
 			<tr v-for="row in rows" :key="row.name">
-				<td>{{ formatDate(row.posting_date) }}</td>
+				<td>{{ formatDate(row.posting_date) }}<small v-if="formatTime(row.posting_time)">{{ formatTime(row.posting_time) }}</small></td>
 				<td>{{ row.item_name || row.item_code }}<small v-if="row.item_name && row.item_name !== row.item_code">{{ row.item_code }}</small></td>
 				<td>{{ row.item_group || '—' }}</td>
 				<td>{{ row.warehouse }}</td>

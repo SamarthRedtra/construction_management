@@ -313,11 +313,19 @@ def save_bulk_dpr(project: str, date: str, rows: list | str, submit: bool = Fals
 
 			doc.save()
 			if submit:
+				# Submit writes the DPR before the material issue. Roll that back when the issue does not post,
+				# otherwise the DPR stays submitted and the stock looks unchanged.
+				save_point = f"before_submit_{doc.name.replace('-', '_')}"
 				try:
+					frappe.db.savepoint(save_point)
 					doc.submit()
+					saved_names.append(doc.name)
 				except Exception as e:
-					errors.append(f"{doc.name}: {str(e)}")
-			saved_names.append(doc.name)
+					frappe.db.rollback(save_point=save_point)
+					doc.docstatus = 0
+					errors.append(_("{0} was not submitted: {1}").format(doc.name, e))
+			else:
+				saved_names.append(doc.name)
 		else:
 			# New DPR
 			normalized_materials = []
@@ -349,9 +357,11 @@ def save_bulk_dpr(project: str, date: str, rows: list | str, submit: bool = Fals
 				overheads=dpr_data["overheads"],
 				submit=submit
 			)
-			if result.get("name"):
-				saved_names.append(result["name"])
 			if result.get("error"):
-				errors.append(f"{result.get('name')}: {result.get('error')}")
+				errors.append(
+					_("{0} was not submitted: {1}").format(result.get("name") or _("This DPR"), result.get("error"))
+				)
+			elif result.get("name"):
+				saved_names.append(result["name"])
 
 	return {"saved_names": saved_names, "errors": errors}
