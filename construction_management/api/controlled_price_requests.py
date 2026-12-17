@@ -211,7 +211,6 @@ def request_price_change(data: str | dict) -> dict:
 	current = _price(item_code, supplier, price_list, uom)
 	if current and flt(current.price_list_rate) == rate:
 		frappe.throw(_("The proposed rate is already active."))
-	actor_is_ceo = has_explicit_ceo_role()
 	doc = frappe.get_doc({
 		"doctype": "Controlled Buying Price Request", "company": company,
 		"item_code": item_code, "supplier": supplier, "price_list": price_list,
@@ -225,10 +224,9 @@ def request_price_change(data: str | dict) -> dict:
 		"notification_status": "Pending",
 	})
 	_save_request(doc, insert=True)
-	if actor_is_ceo:
-		_approve(doc, "Approved on CEO creation")
-	_enqueue_notice(doc.name)
-	return {"name": doc.name, "status": doc.status, "notification_status": doc.notification_status}
+	# The request stays as the audit record. The rate is written in this same call.
+	_approve(doc, "Applied without CEO approval")
+	return {"name": doc.name, "status": doc.status, "result_item_price": doc.result_item_price}
 
 
 def _approval_access(doc) -> None:

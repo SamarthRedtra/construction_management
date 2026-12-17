@@ -2189,10 +2189,10 @@ def update_purchase_order_items(name: str, items: str | list) -> dict:
 		for row in items:
 			row.setdefault("rate_edited", True)
 		changes = po_price_approvals.prepare_rates(po.company, po.supplier, po.transaction_date, items, po)
+		po_price_approvals.apply_catalog_decreases_from_rows(po, po.company, po.supplier, po.transaction_date, items, previous=po)
 		if changes:
 			po_price_approvals.stage(po, changes, trans_items)
 			return {"name": name, "price_approval_status": frappe.db.get_value("Purchase Order", name, "custom_po_price_status")}
-		po_price_approvals.apply_catalog_decreases_from_rows(po, po.company, po.supplier, po.transaction_date, items, previous=po)
 	update_child_qty_rate("Purchase Order", json.dumps(trans_items), name)
 	return {"name": name}
 

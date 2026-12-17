@@ -46,11 +46,8 @@ class TestPOPriceApprovals(UnitTestCase):
 	@patch.object(approvals, "_current", return_value={"rate": 10, "price_list": "Standard Buying"})
 	def test_new_order_changed_rate_stays_on_po_row(self, current, get_value, currency, po_only):
 		rows = [{"item_code": "ITEM-1", "rate": 12, "rate_edited": True, "price_change_reason": "Supplier revision"}]
-		changes = approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", rows)
+		self.assertEqual(approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", rows), [])
 		self.assertEqual(rows[0]["rate"], 12)
-		self.assertEqual(changes[0]["rate"], 12)
-		self.assertEqual(changes[0]["old_po_rate"], 10)
-		self.assertEqual(changes[0]["reason"], "Supplier revision")
 
 	@patch.object(approvals, "_current", return_value={"rate": 10, "price_list": "Standard Buying"})
 	def test_decreased_rate_skips_ceo(self, current):
@@ -62,11 +59,9 @@ class TestPOPriceApprovals(UnitTestCase):
 	@patch.object(approvals.frappe, "get_cached_value", return_value="AED")
 	@patch.object(approvals.frappe.db, "get_value", return_value=frappe._dict(buying=1, enabled=1, currency="AED"))
 	@patch.object(approvals, "_current", return_value={"rate": None, "price_list": "Standard Buying"})
-	def test_new_price_without_catalog_still_needs_ceo(self, *_):
+	def test_new_catalog_price_is_not_staged(self, *_):
 		rows = [{"item_code": "ITEM-1", "rate": 8, "rate_edited": True, "price_change_reason": ""}]
-		changes = approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", rows)
-		self.assertEqual(len(changes), 1)
-		self.assertEqual(changes[0]["rate"], 8)
+		self.assertEqual(approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", rows), [])
 
 	def test_requires_ceo_price_approval_unit(self):
 		self.assertTrue(approvals.requires_ceo_price_approval(None, 5))
@@ -195,6 +190,24 @@ class TestPOPriceApprovals(UnitTestCase):
 		approvals.apply_catalog_decreases_from_rows(po, "MRG", "SUP-1", "2026-10-02", rows)
 		price_doc.save.assert_called_once_with(ignore_permissions=True)
 		self.assertEqual(price_doc.price_list_rate, 8)
+
+	@patch.object(approvals, "_po_only", return_value=False)
+	@patch.object(approvals.prices, "approved_price_write")
+	@patch.object(approvals.prices, "_price", return_value=frappe._dict(name="IP-1", price_list_rate=10, modified="m1"))
+	@patch.object(approvals.frappe.db, "get_value", return_value="Nos")
+	@patch.object(approvals.frappe.db, "sql")
+	@patch.object(approvals.frappe, "get_doc")
+	@patch.object(approvals, "_current", return_value={"rate": 10, "price_list": "Standard Buying", "supplier": "SUP-1"})
+	def test_apply_catalog_increase_updates_item_price(self, current, get_doc, sql, _item_uom, catalog_price, write_ctx, po_only):
+		price_doc = MagicMock()
+		get_doc.return_value = price_doc
+		write_ctx.return_value.__enter__ = lambda *a, **k: None
+		write_ctx.return_value.__exit__ = lambda *a, **k: None
+		po = frappe._dict(name="PO-1")
+		rows = [{"item_code": "ITEM-1", "rate": 12, "rate_edited": True, "price_change_reason": "Supplier revision"}]
+		approvals.apply_catalog_decreases_from_rows(po, "MRG", "SUP-1", "2026-10-02", rows)
+		price_doc.save.assert_called_once_with(ignore_permissions=True)
+		self.assertEqual(price_doc.price_list_rate, 12)
 
 	@patch.object(approvals, "_current", return_value={"rate": 15, "price_list": "Standard Buying"})
 	def test_stale_auto_fetched_rate_must_be_refreshed(self, current):

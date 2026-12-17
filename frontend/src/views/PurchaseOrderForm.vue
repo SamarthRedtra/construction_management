@@ -613,7 +613,7 @@ onMounted(async () => {
 				<label class="cp-field"><span>Order discount amount</span><input v-model.number="form.discount_amount" class="cp-input" type="number" min="0" step="any" @input="form.additional_discount_percentage = 0" /></label>
 				<label class="cp-field"><span>Discount applied on</span><select v-model="form.apply_discount_on" class="cp-input"><option>Net Total</option><option>Grand Total</option></select></label>
 			</div>
-			<p v-if="priceApprovalStatus === 'Pending CEO'" class="cp-hint">Saving another change replaces the pending price proposal with a new CEO decision for this latest draft.</p>
+			<p v-if="priceApprovalStatus === 'Pending CEO'" class="cp-hint">Saving another change replaces the pending Consumable or Service rate proposal on this draft. Catalog item prices are already saved.</p>
 		</section>
 
 		<section class="cp-section">

@@ -363,7 +363,9 @@ async function submitPriceRequest() {
 	priceSaving.value = true
 	try {
 		const result = await call("request_price_change", { data: priceForm })
-		toast(`Price request ${result.name}: ${result.status}. Raven delivery status is shown in Price requests.`)
+		toast(result.status === "Approved"
+			? `Buying price saved (${result.name}).`
+			: `Price request ${result.name}: ${result.status}.`)
 		priceItem.value = null
 	} catch (error) { toastError(error) } finally { priceSaving.value = false }
 }
@@ -488,7 +490,7 @@ onMounted(() => {
 
 	<Modal v-if="priceItem" :title="`Request buying price · ${priceItem.item_name}`" @close="priceItem = null">
 		<form id="cp-price-request-form" class="cp-stack" @submit.prevent="submitPriceRequest">
-			<p class="cp-muted">The current price stays active until a CEO approves this request. Existing orders keep their saved rates.</p>
+			<p class="cp-muted">The new buying price is saved immediately. Existing orders keep their saved rates.</p>
 			<label class="cp-field"><span>Supplier scope</span><select v-model="priceForm.supplier" class="cp-input" @change="refreshPriceContext"><option value="">General buying price</option><option v-for="supplier in priceContext?.suppliers || []" :key="supplier" :value="supplier">{{ supplier }}</option></select></label>
 			<LinkSelect v-model="priceForm.price_list" doctype="Price List" label="Buying price list" :filters="{ buying: 1, enabled: 1 }" @update:modelValue="refreshPriceContext" />
 			<p>Current {{ priceForm.supplier || "general" }} price: <strong>{{ priceContext?.rate == null ? "Not set" : `${priceContext.currency} ${priceContext.rate}` }}</strong><br /><small>Item Price: {{ priceContext?.item_price || "New price" }}</small><br /><small v-if="priceContext?.fallback_rate != null">General buying fallback: {{ priceContext.currency }} {{ priceContext.fallback_rate }} ({{ priceContext.fallback_item_price }})</small></p>
@@ -497,7 +499,7 @@ onMounted(() => {
 			<p><strong>Proposed change:</strong> {{ priceContext?.rate == null ? "New supplier-specific price" : `${priceContext.currency} ${priceContext.rate}` }} → <strong>{{ priceContext?.currency }} {{ priceForm.proposed_rate || "—" }}</strong><span v-if="priceForm.supplier && priceContext?.rate == null && priceContext?.fallback_rate != null"> · The general {{ priceContext.currency }} {{ priceContext.fallback_rate }} rate remains unchanged.</span></p>
 			<PriceHistory :item-code="priceForm.item_code" :supplier="priceForm.supplier" :price-list="priceForm.price_list" :company="priceForm.company" />
 		</form>
-		<template #footer><button class="cp-btn primary" form="cp-price-request-form" type="submit" :disabled="priceSaving">{{ priceSaving ? "Sending…" : "Send for CEO approval" }}</button></template>
+		<template #footer><button class="cp-btn primary" form="cp-price-request-form" type="submit" :disabled="priceSaving">{{ priceSaving ? "Saving…" : "Save buying price" }}</button></template>
 	</Modal>
 
 	<Modal v-if="creating" title="New catalog request" wide @close="creating = false">

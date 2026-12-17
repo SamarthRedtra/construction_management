@@ -1,90 +1,90 @@
 {
-  "_AllocationFields-CRyOhzJL.js": {
-    "file": "assets/AllocationFields-CRyOhzJL.js",
+  "_AllocationFields-Cy_FkCHS.js": {
+    "file": "assets/AllocationFields-Cy_FkCHS.js",
     "name": "AllocationFields",
     "imports": [
       "index.html",
-      "_floating-Dfi7vbFk.js"
+      "_floating-jcYJgQIF.js"
     ]
   },
-  "_CatalogTabs-BRT8pXwo.js": {
-    "file": "assets/CatalogTabs-BRT8pXwo.js",
+  "_CatalogTabs-C5elOLVX.js": {
+    "file": "assets/CatalogTabs-C5elOLVX.js",
     "name": "CatalogTabs",
     "imports": [
       "__plugin-vue_export-helper-DlAUqK2U.js",
       "index.html"
     ]
   },
-  "_ConnectionsPanel-oHnIoKMy.js": {
-    "file": "assets/ConnectionsPanel-oHnIoKMy.js",
+  "_ConnectionsPanel-DiDzHFnr.js": {
+    "file": "assets/ConnectionsPanel-DiDzHFnr.js",
     "name": "ConnectionsPanel",
     "imports": [
       "index.html",
-      "_StatusPill-Sr8H4grm.js"
+      "_StatusPill-DmPCk4V_.js"
     ]
   },
-  "_ItemPicker-Dqe9C6J6.js": {
-    "file": "assets/ItemPicker-Dqe9C6J6.js",
+  "_ItemPicker-D54AcOtR.js": {
+    "file": "assets/ItemPicker-D54AcOtR.js",
     "name": "ItemPicker",
     "imports": [
       "index.html",
-      "_floating-Dfi7vbFk.js"
+      "_floating-jcYJgQIF.js"
     ]
   },
-  "_LedgerFilterSelect-D7RXp7_p.js": {
-    "file": "assets/LedgerFilterSelect-D7RXp7_p.js",
+  "_LedgerFilterSelect-CxemHzKp.js": {
+    "file": "assets/LedgerFilterSelect-CxemHzKp.js",
     "name": "LedgerFilterSelect",
     "imports": [
       "index.html",
-      "_floating-Dfi7vbFk.js"
+      "_floating-jcYJgQIF.js"
     ]
   },
-  "_LinkSelect-D1jFzzGe.js": {
-    "file": "assets/LinkSelect-D1jFzzGe.js",
+  "_LinkSelect-Cl-SuFGJ.js": {
+    "file": "assets/LinkSelect-Cl-SuFGJ.js",
     "name": "LinkSelect",
     "imports": [
       "index.html",
-      "_floating-Dfi7vbFk.js"
+      "_floating-jcYJgQIF.js"
     ]
   },
-  "_Modal-DLeb_S4S.js": {
-    "file": "assets/Modal-DLeb_S4S.js",
+  "_Modal-DaLp6xjC.js": {
+    "file": "assets/Modal-DaLp6xjC.js",
     "name": "Modal",
     "imports": [
       "index.html"
     ]
   },
-  "_PageHeader-EWdPYvwt.js": {
-    "file": "assets/PageHeader-EWdPYvwt.js",
+  "_PageHeader-B8wLiHqB.js": {
+    "file": "assets/PageHeader-B8wLiHqB.js",
     "name": "PageHeader",
     "imports": [
       "index.html"
     ]
   },
-  "_PaginationBar-CWJVlZ2J.js": {
-    "file": "assets/PaginationBar-CWJVlZ2J.js",
+  "_PaginationBar-CrvYExEU.js": {
+    "file": "assets/PaginationBar-CrvYExEU.js",
     "name": "PaginationBar",
     "imports": [
       "index.html"
     ]
   },
-  "_PriceHistory-B52fxvmC.js": {
-    "file": "assets/PriceHistory-B52fxvmC.js",
+  "_PriceHistory-BY-XmLel.js": {
+    "file": "assets/PriceHistory-BY-XmLel.js",
     "name": "PriceHistory",
     "imports": [
       "index.html"
     ]
   },
-  "_PrintDialog-DBJmysMu.js": {
-    "file": "assets/PrintDialog-DBJmysMu.js",
+  "_PrintDialog-Die7uxus.js": {
+    "file": "assets/PrintDialog-Die7uxus.js",
     "name": "PrintDialog",
     "imports": [
       "index.html",
-      "_Modal-DLeb_S4S.js"
+      "_Modal-DaLp6xjC.js"
     ]
   },
-  "_StatusPill-Sr8H4grm.js": {
-    "file": "assets/StatusPill-Sr8H4grm.js",
+  "_StatusPill-DmPCk4V_.js": {
+    "file": "assets/StatusPill-DmPCk4V_.js",
     "name": "StatusPill",
     "imports": [
       "index.html"
@@ -94,28 +94,28 @@
     "file": "assets/SupplierDialog-CssY_gDs.css",
     "src": "_SupplierDialog-!~{00u}~.js"
   },
-  "_SupplierDialog-CLWrEz6o.js": {
-    "file": "assets/SupplierDialog-CLWrEz6o.js",
+  "_SupplierDialog-BHGQKeTl.js": {
+    "file": "assets/SupplierDialog-BHGQKeTl.js",
     "name": "SupplierDialog",
     "imports": [
       "index.html",
-      "_LinkSelect-D1jFzzGe.js",
-      "_Modal-DLeb_S4S.js",
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_Modal-DaLp6xjC.js",
       "__plugin-vue_export-helper-DlAUqK2U.js"
     ],
     "css": [
       "assets/SupplierDialog-CssY_gDs.css"
     ]
   },
-  "_TaxSection-CZrhcEW3.js": {
-    "file": "assets/TaxSection-CZrhcEW3.js",
+  "_TaxSection-q47pIftU.js": {
+    "file": "assets/TaxSection-q47pIftU.js",
     "name": "TaxSection",
     "imports": [
       "index.html"
     ]
   },
-  "_VatSelect-D9UcYnFm.js": {
-    "file": "assets/VatSelect-D9UcYnFm.js",
+  "_VatSelect-C-S9wHKD.js": {
+    "file": "assets/VatSelect-C-S9wHKD.js",
     "name": "VatSelect",
     "imports": [
       "index.html"
@@ -125,29 +125,29 @@
     "file": "assets/_plugin-vue_export-helper-DlAUqK2U.js",
     "name": "_plugin-vue_export-helper"
   },
-  "_floating-Dfi7vbFk.js": {
-    "file": "assets/floating-Dfi7vbFk.js",
+  "_floating-jcYJgQIF.js": {
+    "file": "assets/floating-jcYJgQIF.js",
     "name": "floating",
     "imports": [
       "index.html"
     ]
   },
-  "_transferStock-CzVzRIbN.js": {
-    "file": "assets/transferStock-CzVzRIbN.js",
+  "_transferStock-ay_7K-Wy.js": {
+    "file": "assets/transferStock-ay_7K-Wy.js",
     "name": "transferStock",
     "imports": [
       "index.html"
     ]
   },
-  "_useBulkApproval-DLtA8luE.js": {
-    "file": "assets/useBulkApproval-DLtA8luE.js",
+  "_useBulkApproval-C3HTe7JM.js": {
+    "file": "assets/useBulkApproval-C3HTe7JM.js",
     "name": "useBulkApproval",
     "imports": [
       "index.html"
     ]
   },
   "index.html": {
-    "file": "assets/index-DVTkfvUf.js",
+    "file": "assets/index-Ch6a8jjY.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -185,159 +185,159 @@
     ]
   },
   "src/views/CatalogApprovalsView.vue": {
-    "file": "assets/CatalogApprovalsView-9j2q3bKd.js",
+    "file": "assets/CatalogApprovalsView-DoHYH-iE.js",
     "name": "CatalogApprovalsView",
     "src": "src/views/CatalogApprovalsView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_useBulkApproval-DLtA8luE.js",
-      "_CatalogTabs-BRT8pXwo.js",
-      "_LinkSelect-D1jFzzGe.js",
+      "_useBulkApproval-C3HTe7JM.js",
+      "_CatalogTabs-C5elOLVX.js",
+      "_LinkSelect-Cl-SuFGJ.js",
       "__plugin-vue_export-helper-DlAUqK2U.js",
-      "_Modal-DLeb_S4S.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_floating-Dfi7vbFk.js"
+      "_Modal-DaLp6xjC.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_floating-jcYJgQIF.js"
     ],
     "css": [
       "assets/CatalogApprovalsView-BfknTiuw.css"
     ]
   },
   "src/views/CatalogView.vue": {
-    "file": "assets/CatalogView-Z0RwozNL.js",
+    "file": "assets/CatalogView-BCvcaxsc.js",
     "name": "CatalogView",
     "src": "src/views/CatalogView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_CatalogTabs-BRT8pXwo.js",
-      "_LinkSelect-D1jFzzGe.js",
-      "_Modal-DLeb_S4S.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_PaginationBar-CWJVlZ2J.js",
-      "_PriceHistory-B52fxvmC.js",
+      "_CatalogTabs-C5elOLVX.js",
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_Modal-DaLp6xjC.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_PaginationBar-CrvYExEU.js",
+      "_PriceHistory-BY-XmLel.js",
       "__plugin-vue_export-helper-DlAUqK2U.js",
-      "_floating-Dfi7vbFk.js"
+      "_floating-jcYJgQIF.js"
     ]
   },
   "src/views/DashboardView.vue": {
-    "file": "assets/DashboardView-DEgQgScC.js",
+    "file": "assets/DashboardView-CIcfu7Tu.js",
     "name": "DashboardView",
     "src": "src/views/DashboardView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_PageHeader-EWdPYvwt.js",
-      "_StatusPill-Sr8H4grm.js"
+      "_PageHeader-B8wLiHqB.js",
+      "_StatusPill-DmPCk4V_.js"
     ]
   },
   "src/views/DocumentDetailView.vue": {
-    "file": "assets/DocumentDetailView-C7G5V06y.js",
+    "file": "assets/DocumentDetailView-BPXYmJpo.js",
     "name": "DocumentDetailView",
     "src": "src/views/DocumentDetailView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_ConnectionsPanel-oHnIoKMy.js",
-      "_floating-Dfi7vbFk.js",
-      "_Modal-DLeb_S4S.js",
-      "_LinkSelect-D1jFzzGe.js",
+      "_ConnectionsPanel-DiDzHFnr.js",
+      "_floating-jcYJgQIF.js",
+      "_Modal-DaLp6xjC.js",
+      "_LinkSelect-Cl-SuFGJ.js",
       "__plugin-vue_export-helper-DlAUqK2U.js",
-      "_PrintDialog-DBJmysMu.js",
-      "_ItemPicker-Dqe9C6J6.js",
-      "_VatSelect-D9UcYnFm.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_StatusPill-Sr8H4grm.js",
-      "_transferStock-CzVzRIbN.js"
+      "_PrintDialog-Die7uxus.js",
+      "_ItemPicker-D54AcOtR.js",
+      "_VatSelect-C-S9wHKD.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_StatusPill-DmPCk4V_.js",
+      "_transferStock-ay_7K-Wy.js"
     ],
     "css": [
       "assets/DocumentDetailView-BsPnl5ff.css"
     ]
   },
   "src/views/DocumentListView.vue": {
-    "file": "assets/DocumentListView-BQV0lwxw.js",
+    "file": "assets/DocumentListView-DSysyhDA.js",
     "name": "DocumentListView",
     "src": "src/views/DocumentListView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_ConnectionsPanel-oHnIoKMy.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_PaginationBar-CWJVlZ2J.js",
-      "_PrintDialog-DBJmysMu.js",
-      "_StatusPill-Sr8H4grm.js",
-      "_LinkSelect-D1jFzzGe.js",
-      "_Modal-DLeb_S4S.js",
-      "_floating-Dfi7vbFk.js"
+      "_ConnectionsPanel-DiDzHFnr.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_PaginationBar-CrvYExEU.js",
+      "_PrintDialog-Die7uxus.js",
+      "_StatusPill-DmPCk4V_.js",
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_Modal-DaLp6xjC.js",
+      "_floating-jcYJgQIF.js"
     ]
   },
   "src/views/LpoApprovalsView.vue": {
-    "file": "assets/LpoApprovalsView-DIMzEltk.js",
+    "file": "assets/LpoApprovalsView-Cx9DkbsT.js",
     "name": "LpoApprovalsView",
     "src": "src/views/LpoApprovalsView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_useBulkApproval-DLtA8luE.js",
-      "_PageHeader-EWdPYvwt.js"
+      "_useBulkApproval-C3HTe7JM.js",
+      "_PageHeader-B8wLiHqB.js"
     ]
   },
   "src/views/MaterialLifecycleTrackerView.vue": {
-    "file": "assets/MaterialLifecycleTrackerView-DZ21YTgN.js",
+    "file": "assets/MaterialLifecycleTrackerView-DwXz2RD3.js",
     "name": "MaterialLifecycleTrackerView",
     "src": "src/views/MaterialLifecycleTrackerView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_PageHeader-EWdPYvwt.js",
-      "_ItemPicker-Dqe9C6J6.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_ItemPicker-D54AcOtR.js",
       "__plugin-vue_export-helper-DlAUqK2U.js",
-      "_floating-Dfi7vbFk.js"
+      "_floating-jcYJgQIF.js"
     ],
     "css": [
       "assets/MaterialLifecycleTrackerView-BwRzG2-L.css"
     ]
   },
   "src/views/OpenLposView.vue": {
-    "file": "assets/OpenLposView-BjBM8X5K.js",
+    "file": "assets/OpenLposView-DIeAiedn.js",
     "name": "OpenLposView",
     "src": "src/views/OpenLposView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_LinkSelect-D1jFzzGe.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_PaginationBar-CWJVlZ2J.js",
-      "_PrintDialog-DBJmysMu.js",
-      "_StatusPill-Sr8H4grm.js",
-      "_floating-Dfi7vbFk.js",
-      "_Modal-DLeb_S4S.js"
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_PaginationBar-CrvYExEU.js",
+      "_PrintDialog-Die7uxus.js",
+      "_StatusPill-DmPCk4V_.js",
+      "_floating-jcYJgQIF.js",
+      "_Modal-DaLp6xjC.js"
     ]
   },
   "src/views/PriceRequestsView.vue": {
-    "file": "assets/PriceRequestsView-StQAmdEY.js",
+    "file": "assets/PriceRequestsView-km6m6cf-.js",
     "name": "PriceRequestsView",
     "src": "src/views/PriceRequestsView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_useBulkApproval-DLtA8luE.js",
-      "_CatalogTabs-BRT8pXwo.js",
-      "_Modal-DLeb_S4S.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_PriceHistory-B52fxvmC.js",
+      "_useBulkApproval-C3HTe7JM.js",
+      "_CatalogTabs-C5elOLVX.js",
+      "_Modal-DaLp6xjC.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_PriceHistory-BY-XmLel.js",
       "__plugin-vue_export-helper-DlAUqK2U.js"
     ]
   },
   "src/views/ProcurementInsightsView.vue": {
-    "file": "assets/ProcurementInsightsView-CzlW6dxl.js",
+    "file": "assets/ProcurementInsightsView-DnxNplnX.js",
     "name": "ProcurementInsightsView",
     "src": "src/views/ProcurementInsightsView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_Modal-DLeb_S4S.js",
-      "_PageHeader-EWdPYvwt.js",
+      "_Modal-DaLp6xjC.js",
+      "_PageHeader-B8wLiHqB.js",
       "__plugin-vue_export-helper-DlAUqK2U.js"
     ],
     "css": [
@@ -345,114 +345,114 @@
     ]
   },
   "src/views/ProcurementStockBalanceView.vue": {
-    "file": "assets/ProcurementStockBalanceView-CM68WwcA.js",
+    "file": "assets/ProcurementStockBalanceView-BqLoi5ye.js",
     "name": "ProcurementStockBalanceView",
     "src": "src/views/ProcurementStockBalanceView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_LedgerFilterSelect-D7RXp7_p.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_floating-Dfi7vbFk.js"
+      "_LedgerFilterSelect-CxemHzKp.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_floating-jcYJgQIF.js"
     ]
   },
   "src/views/ProcurementStockLedgerView.vue": {
-    "file": "assets/ProcurementStockLedgerView-D7WOSR3H.js",
+    "file": "assets/ProcurementStockLedgerView-CsuvNPT1.js",
     "name": "ProcurementStockLedgerView",
     "src": "src/views/ProcurementStockLedgerView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_LedgerFilterSelect-D7RXp7_p.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_PaginationBar-CWJVlZ2J.js",
-      "_floating-Dfi7vbFk.js"
+      "_LedgerFilterSelect-CxemHzKp.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_PaginationBar-CrvYExEU.js",
+      "_floating-jcYJgQIF.js"
     ]
   },
   "src/views/PurchaseInvoiceForm.vue": {
-    "file": "assets/PurchaseInvoiceForm-BExzeXE0.js",
+    "file": "assets/PurchaseInvoiceForm-DedK8diV.js",
     "name": "PurchaseInvoiceForm",
     "src": "src/views/PurchaseInvoiceForm.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_VatSelect-D9UcYnFm.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_TaxSection-CZrhcEW3.js"
+      "_VatSelect-C-S9wHKD.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_TaxSection-q47pIftU.js"
     ]
   },
   "src/views/PurchaseOrderForm.vue": {
-    "file": "assets/PurchaseOrderForm-CacAb0iH.js",
+    "file": "assets/PurchaseOrderForm-Rx9VwUPv.js",
     "name": "PurchaseOrderForm",
     "src": "src/views/PurchaseOrderForm.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_AllocationFields-CRyOhzJL.js",
-      "_Modal-DLeb_S4S.js",
-      "_ItemPicker-Dqe9C6J6.js",
-      "_LinkSelect-D1jFzzGe.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_SupplierDialog-CLWrEz6o.js",
-      "_TaxSection-CZrhcEW3.js",
-      "_VatSelect-D9UcYnFm.js",
-      "_floating-Dfi7vbFk.js",
+      "_AllocationFields-Cy_FkCHS.js",
+      "_Modal-DaLp6xjC.js",
+      "_ItemPicker-D54AcOtR.js",
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_SupplierDialog-BHGQKeTl.js",
+      "_TaxSection-q47pIftU.js",
+      "_VatSelect-C-S9wHKD.js",
+      "_floating-jcYJgQIF.js",
       "__plugin-vue_export-helper-DlAUqK2U.js"
     ]
   },
   "src/views/PurchaseReceiptForm.vue": {
-    "file": "assets/PurchaseReceiptForm-CzCwk0Tt.js",
+    "file": "assets/PurchaseReceiptForm-CiK6HgKy.js",
     "name": "PurchaseReceiptForm",
     "src": "src/views/PurchaseReceiptForm.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_AllocationFields-CRyOhzJL.js",
-      "_LinkSelect-D1jFzzGe.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_TaxSection-CZrhcEW3.js",
-      "_VatSelect-D9UcYnFm.js",
-      "_floating-Dfi7vbFk.js"
+      "_AllocationFields-Cy_FkCHS.js",
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_TaxSection-q47pIftU.js",
+      "_VatSelect-C-S9wHKD.js",
+      "_floating-jcYJgQIF.js"
     ]
   },
   "src/views/SupplierDirectoryView.vue": {
-    "file": "assets/SupplierDirectoryView-CEsjeEK_.js",
+    "file": "assets/SupplierDirectoryView-Ct9yTpzl.js",
     "name": "SupplierDirectoryView",
     "src": "src/views/SupplierDirectoryView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_PageHeader-EWdPYvwt.js",
-      "_SupplierDialog-CLWrEz6o.js",
-      "_LinkSelect-D1jFzzGe.js",
-      "_floating-Dfi7vbFk.js",
-      "_Modal-DLeb_S4S.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_SupplierDialog-BHGQKeTl.js",
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_floating-jcYJgQIF.js",
+      "_Modal-DaLp6xjC.js",
       "__plugin-vue_export-helper-DlAUqK2U.js"
     ]
   },
   "src/views/TermsTemplatesView.vue": {
-    "file": "assets/TermsTemplatesView-HvwyX1dy.js",
+    "file": "assets/TermsTemplatesView-BGgJH6O5.js",
     "name": "TermsTemplatesView",
     "src": "src/views/TermsTemplatesView.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_Modal-DLeb_S4S.js",
-      "_PageHeader-EWdPYvwt.js"
+      "_Modal-DaLp6xjC.js",
+      "_PageHeader-B8wLiHqB.js"
     ]
   },
   "src/views/TransferForm.vue": {
-    "file": "assets/TransferForm-CUgm6iGj.js",
+    "file": "assets/TransferForm-fFMmZm1Z.js",
     "name": "TransferForm",
     "src": "src/views/TransferForm.vue",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_transferStock-CzVzRIbN.js",
-      "_ItemPicker-Dqe9C6J6.js",
-      "_LinkSelect-D1jFzzGe.js",
-      "_PageHeader-EWdPYvwt.js",
-      "_floating-Dfi7vbFk.js"
+      "_transferStock-ay_7K-Wy.js",
+      "_ItemPicker-D54AcOtR.js",
+      "_LinkSelect-Cl-SuFGJ.js",
+      "_PageHeader-B8wLiHqB.js",
+      "_floating-jcYJgQIF.js"
     ]
   }
 }

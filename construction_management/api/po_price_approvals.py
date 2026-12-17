@@ -1,4 +1,4 @@
-"""One CEO decision for all buying-rate changes proposed on a controlled PO."""
+"""Catalog buying rates are saved immediately. Consumable and Service rates on a Standard or Open order still wait for one CEO decision."""
 
 from __future__ import annotations
 
@@ -63,9 +63,10 @@ def _kind(lpo_type=None, previous=None):
 
 
 def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=False, lpo_type=None):
-	"""Stage intentional rate changes for CEO approval; keep the proposed rate on the PO draft.
+	"""Return Consumable/Service rate changes that still wait for CEO approval.
 
-	With ``defer_po_only`` Consumable/Service lines are skipped; they are checked on submit instead.
+	Catalog rates are written on save. With ``defer_po_only`` those PO-only lines are
+	skipped here and checked on submit instead.
 	"""
 	kind = _kind(lpo_type, previous)
 	old_rows = list(previous.items) if previous else []
@@ -100,8 +101,8 @@ def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=Fa
 		list_info = frappe.db.get_value("Price List", price_list, ["buying", "enabled", "currency"], as_dict=True)
 		if not list_info or not cint(list_info.buying) or not cint(list_info.enabled) or list_info.currency != frappe.get_cached_value("Company", company, "default_currency"):
 			frappe.throw(_("Select an enabled buying Price List in the company currency before requesting this rate."))
-		# General fallback is read-only for this supplier: approval creates its supplier price.
-		# PO line keeps `proposed`; catalog Item Price updates only after CEO approval.
+		if not po_only:
+			continue  # Catalog Item Price is written on save, including a first price or an increase.
 		changes.append({"index": index, "item_code": code, "rate": proposed, "reason": reason, "po_only": po_only,
 			"price_list": price_list, "old_po_rate": flt(old.rate) if old else active_rate,
 			"old_active_rate": active_rate, "old_active_supplier": active.get("supplier") or "",
@@ -110,7 +111,7 @@ def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=Fa
 
 
 def _catalog_decrease_candidate(company, supplier, date, row, kind, previous=None, defer_po_only=False):
-	"""Return catalog decrease payload when a stockable line is intentionally below catalog."""
+	"""Return a catalog rate to write now. PO-only rates stay on the order."""
 	code = row.get("item_code")
 	if not code:
 		return None
@@ -127,7 +128,7 @@ def _catalog_decrease_candidate(company, supplier, date, row, kind, previous=Non
 		return None
 	active = _current(code, supplier, company, date)
 	active_rate = flt(active.get("rate")) if active.get("rate") is not None else None
-	if active_rate is None or requires_ceo_price_approval(active_rate, proposed):
+	if active_rate is not None and abs(flt(proposed) - active_rate) <= RATE_EPS:
 		return None
 	if not old and not cint(row.get("rate_edited")) and proposed != active_rate:
 		return None
@@ -143,9 +144,9 @@ def _catalog_decrease_candidate(company, supplier, date, row, kind, previous=Non
 
 
 def apply_catalog_decreases_from_rows(po, company, supplier, date, rows, lpo_type=None, previous=None, defer_po_only=False):
-	"""Write catalog Item Prices for intentional decreases without CEO approval."""
+	"""Write catalog Item Prices for an intentional rate change, including an increase or a first price."""
 	kind = _kind(lpo_type, previous)
-	source = f"po-decrease:{po.name}"
+	source = f"po-catalog:{po.name}"
 	seen = set()
 	for row in rows:
 		spec = _catalog_decrease_candidate(company, supplier, date, row, kind, previous=previous, defer_po_only=defer_po_only)
@@ -157,7 +158,7 @@ def apply_catalog_decreases_from_rows(po, company, supplier, date, rows, lpo_typ
 		seen.add(key)
 		frappe.db.sql("select name from `tabItem` where name = %s for update", spec["item_code"])
 		current = prices._price(spec["item_code"], supplier, spec["price_list"], spec["uom"])
-		if current and flt(current.price_list_rate) <= flt(spec["rate"]) + RATE_EPS:
+		if current and abs(flt(current.price_list_rate) - flt(spec["rate"])) <= RATE_EPS:
 			continue
 		with prices.approved_price_write(source):
 			if current:

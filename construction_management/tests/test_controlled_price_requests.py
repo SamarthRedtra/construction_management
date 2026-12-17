@@ -64,6 +64,47 @@ class TestControlledPriceRequests(UnitTestCase):
 			"parent": "Administrator", "parenttype": "User", "role": "CEO",
 		})
 
+	@patch.object(prices, "_enqueue_notice")
+	@patch.object(prices, "_approve")
+	@patch.object(prices, "_save_request")
+	@patch.object(prices, "_price", return_value=frappe._dict(name="IP-1", price_list_rate=10, modified="2026-10-01"))
+	@patch.object(prices.frappe.db, "sql")
+	@patch.object(prices.frappe.db, "exists", return_value=None)
+	@patch.object(prices.frappe, "get_cached_value", return_value="AED")
+	@patch.object(prices.frappe.db, "get_value")
+	@patch.object(prices, "_procurement")
+	@patch.object(prices, "_require_company")
+	def test_request_price_change_applies_without_ceo_notice(
+		self, require_company, procurement, get_value, currency, exists, sql, current, save, approve, notice,
+	):
+		procurement.return_value._catalog_item.return_value = None
+		procurement.return_value._item_has_supplier.return_value = True
+
+		def value(doctype, *args, **kwargs):
+			if doctype == "Price List":
+				return frappe._dict(buying=1, enabled=1, currency="AED")
+			if doctype == "Item" and args and args[-1] == "disabled":
+				return 0
+			return "Nos"
+
+		get_value.side_effect = value
+		request = frappe._dict(name="CBPR-1", status="Pending CEO", result_item_price="")
+
+		def apply(doc, comment):
+			doc.status = "Approved"
+			doc.result_item_price = "IP-1"
+
+		approve.side_effect = apply
+		with patch.object(prices.frappe, "get_doc", return_value=request):
+			result = prices.request_price_change({
+				"company": "MRG", "item_code": "ITEM-1", "supplier": "SUP-1",
+				"price_list": "Standard Buying", "proposed_rate": 12, "reason": "New quote",
+			})
+		self.assertEqual(result["status"], "Approved")
+		self.assertEqual(result["result_item_price"], "IP-1")
+		approve.assert_called_once()
+		notice.assert_not_called()
+
 	@patch.object(prices, "_price", return_value=frappe._dict(name="IP-1", price_list_rate=10, modified="2026-10-01 00:00:00"))
 	@patch.object(prices, "_save_request")
 	@patch.object(prices, "now_datetime", return_value="2026-10-02 00:00:00")

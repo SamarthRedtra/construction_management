@@ -397,7 +397,7 @@ onMounted(load)
 				<RouterLink to="/catalog/prices" class="cp-link">All price requests</RouterLink>
 			</div>
 		</div>
-		<div v-else-if="kind === 'orders' && ['Pending Accounts', 'Pending CEO'].includes(doc.custom_po_price_status)" class="cp-banner">Buying-rate change pending. This PO already shows the proposed rate; catalog buying price updates after CEO approval. <span v-if="!manualLpo">You may edit the draft; saving replaces this proposal with the latest one.</span> <RouterLink to="/catalog/prices">View price requests</RouterLink></div>
+		<div v-else-if="kind === 'orders' && ['Pending Accounts', 'Pending CEO'].includes(doc.custom_po_price_status)" class="cp-banner">A Consumable or Service rate on this order is still waiting for CEO approval. Catalog item prices are saved when the order is saved. <span v-if="!manualLpo">You may edit the draft; saving replaces this proposal with the latest one.</span> <RouterLink to="/catalog/prices">View price requests</RouterLink></div>
 		<div v-if="kind === 'orders' && doc.custom_po_price_history" class="cp-banner"><strong>Price decisions:</strong> <span v-for="(event, index) in JSON.parse(doc.custom_po_price_history || '[]')" :key="index">{{ event.action }} by {{ event.by }} on {{ event.at }}{{ event.comment ? ` — ${event.comment}` : '' }}<br /></span></div>
 		<div v-if="kind === 'transfers' && isDraft && doc.items?.some((row) => transferStockState(row.item_code) === 'short')" class="cp-banner cp-stock-shortage" role="status">⚠ Requested transfer quantity exceeds current stock in {{ doc.from_warehouse }}. You can keep this draft, but check stock before submitting.</div>
 		<div v-if="doc.previous_revision || doc.next_revision" class="cp-banner">
