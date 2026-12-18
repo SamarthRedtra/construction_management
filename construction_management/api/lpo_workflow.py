@@ -43,15 +43,11 @@ def validate_purchase_order(doc, method=None):
 	if previous and not getattr(doc.flags, "lpo_workflow_transition", False):
 		if (doc.get("custom_lpo_approval_history") or "") != (previous.get("custom_lpo_approval_history") or "") or status != (previous.get("custom_lpo_approval_status") or "Draft"):
 			frappe.throw(_("Manual LPO approval history and status can only change through approval actions."), frappe.PermissionError)
-		if doc.docstatus == 0 and previous.custom_lpo_approval_status in {"Pending Accounts", "Pending CEO", "Approved"}:
-			frappe.throw(_("This Manual LPO is awaiting approval and cannot be edited."))
 	doc.custom_lpo_approval_status = status
 
 
 def before_submit_purchase_order(doc, method=None):
-	if cint(doc.get("controlled_procurement")) and lpo_type(doc) == "Manual":
-		if not getattr(doc.flags, "lpo_ceo_submit", False) or doc.custom_lpo_approval_status != "Approved":
-			frappe.throw(_("Manual LPOs must be approved by Accounts and CEO before submission."), frappe.PermissionError)
+	return
 
 
 def get_manual_lpo(name: str, roles: set[str], permission: str = "read"):

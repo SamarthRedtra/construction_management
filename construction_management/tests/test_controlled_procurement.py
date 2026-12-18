@@ -252,6 +252,7 @@ class TestControlledProcurement(UnitTestCase):
 
 		self.assertEqual(result, {"name": "", "status": "", "requested": 0, "already_correct": 1})
 
+	@patch("construction_management.api.controlled_procurement._apply_catalog_request_now", return_value="Approved")
 	@patch("construction_management.api.controlled_procurement.frappe.get_doc")
 	@patch("construction_management.api.controlled_procurement._append_catalog_log")
 	@patch("construction_management.api.controlled_procurement._catalog_request_status", return_value="Pending Accounts")
@@ -259,7 +260,7 @@ class TestControlledProcurement(UnitTestCase):
 	@patch("construction_management.api.controlled_procurement._allowed_companies", return_value=["MRG"])
 	@patch("construction_management.api.controlled_procurement._require")
 	def test_supplier_link_request_marks_rows_link_only(
-		self, require, companies, catalog_row, request_status, append_log, get_doc
+		self, require, companies, catalog_row, request_status, append_log, get_doc, apply_now
 	):
 		catalog_row.return_value = {
 			"item_code": "ITEM-1", "item_name": "Item One", "supplier": "SUP-1", "rate": 0,
@@ -278,6 +279,7 @@ class TestControlledProcurement(UnitTestCase):
 			{"item_code": "ITEM-1"}, "MRG", supplier_link_only=True, allow_uom_edit=False
 		)
 
+	@patch("construction_management.api.controlled_procurement._apply_catalog_request_now", return_value="Approved")
 	@patch("construction_management.api.controlled_procurement.frappe.get_doc")
 	@patch("construction_management.api.controlled_procurement._append_catalog_log")
 	@patch("construction_management.api.controlled_procurement._catalog_request_status", return_value="Pending Accounts")
@@ -285,7 +287,7 @@ class TestControlledProcurement(UnitTestCase):
 	@patch("construction_management.api.controlled_procurement._allowed_companies", return_value=["MRG"])
 	@patch("construction_management.api.controlled_procurement._require")
 	def test_item_group_change_request_marks_rows_group_only(
-		self, require, companies, group_row, request_status, append_log, get_doc
+		self, require, companies, group_row, request_status, append_log, get_doc, apply_now
 	):
 		group_row.return_value = {
 			"item_code": "ITEM-1", "item_name": "Item One", "item_group": "PU COATING", "rate": 0,

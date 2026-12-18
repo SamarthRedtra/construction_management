@@ -262,11 +262,6 @@ function rateNeedsCeoApproval(row) {
 	return Number(row.rate) > Number(row.fetched_rate) + 1e-6
 }
 
-function needsSubmitApproval(row) {
-	return form.lpo_type !== "Manual" && ["Consumable", "Service"].includes(row.controlled_item_type) && row.item_code
-		&& row.rate_edited && rateNeedsCeoApproval(row)
-}
-
 function isPoOnlyItemType(row) {
 	return ["Consumable", "Service"].includes(row.controlled_item_type)
 }
@@ -284,7 +279,7 @@ function guidanceNeedsPriceReason(lineIndex) {
 // unchanged rate never looks "raised" here. If the server says the line still needs a
 // reason, show the box anyway; otherwise Submit is blocked with no way to enter it.
 function showPriceChangeReason(row, lineIndex) {
-	if (!row.item_code || form.lpo_type === "Manual") return false
+	if (!row.item_code || isPoOnlyItemType(row)) return false
 	if (guidanceNeedsPriceReason(lineIndex)) return true
 	return rateNeedsCeoApproval(row) && Boolean(row.rate_edited)
 }
@@ -352,10 +347,8 @@ async function submitSavedOrder() {
 	try {
 		const saved = await persistDraft()
 		if (!saved) return
-		const result = await call("submit_document", { doctype: "Purchase Order", name: props.name })
-		toast(result?.docstatus === 0 && result?.price_approval_status === "Pending CEO"
-			? `Purchase order ${props.name} sent to CEO for price approval. It submits automatically once approved.`
-			: `Purchase order ${props.name} submitted`)
+		await call("submit_document", { doctype: "Purchase Order", name: props.name })
+		toast(`Purchase order ${props.name} submitted`)
 		await router.replace(`/purchase-orders/${props.name}`)
 	} catch (error) {
 		toastError(error)
@@ -404,8 +397,7 @@ onMounted(async () => {
 	}
 	try {
 		const doc = await call("get_controlled_document", { doctype: "Purchase Order", name: props.name })
-		if (doc.docstatus !== 0 || !doc.controlled_procurement || (doc.custom_lpo_type === "Manual" && ["Pending Accounts", "Pending CEO"].includes(doc.custom_po_price_status)) || ["Pending Accounts", "Pending CEO"].includes(doc.custom_lpo_approval_status)
-			|| (doc.custom_lpo_approval_status === "Needs Correction" && doc.owner !== session.context.user && !session.context.can_override_lpo)) {
+		if (doc.docstatus !== 0 || !doc.controlled_procurement) {
 			toast("This Purchase Order cannot be edited as a draft")
 			router.replace(`/purchase-orders/${props.name}`)
 			return
@@ -447,7 +439,7 @@ onMounted(async () => {
 			<template #actions>
 				<RouterLink :to="editing ? `/purchase-orders/${name}` : '/purchase-orders'" class="cp-btn">Cancel</RouterLink>
 				<button type="submit" class="cp-btn primary" :disabled="saving">{{ saving ? "Saving…" : editing ? "Save changes" : "Create order" }}</button>
-				<button v-if="editing && form.lpo_type !== 'Manual' && !['Pending Accounts', 'Pending CEO'].includes(priceApprovalStatus) && submitGuidance?.submit_action !== 'add_reasons'" type="button" class="cp-btn brand" :disabled="saving" :title="submitGuidance?.message || ''" @click="submitSavedOrder">{{ submitGuidance?.submit_action === 'send_for_ceo' ? 'Submit for CEO approval' : 'Submit' }}</button>
+				<button v-if="editing && submitGuidance?.submit_action !== 'add_reasons'" type="button" class="cp-btn brand" :disabled="saving" :title="submitGuidance?.message || ''" @click="submitSavedOrder">Submit</button>
 			</template>
 		</PageHeader>
 
@@ -487,7 +479,7 @@ onMounted(async () => {
 				<label class="cp-field"><span>Order date<i>*</i></span><input v-model="form.order_date" type="date" class="cp-input" required /></label>
 				<label class="cp-field"><span>LPO type</span><select v-model="form.lpo_type" class="cp-input"><option>Standard</option><option>Open</option><option v-if="editing || form.lpo_type === 'Manual'">Manual</option></select></label>
 			</div>
-			<p v-if="form.lpo_type === 'Manual'" class="cp-hint">Manual LPOs require Accounts approval, then CEO approval, before they are submitted.</p>
+			<p v-if="form.lpo_type === 'Manual'" class="cp-hint">A Manual LPO is submitted from this page. It does not wait for Accounts or CEO approval.</p>
 			<p v-if="form.lpo_type === 'Open'" class="cp-hint">Open LPO: the existing provisional purchase-order behavior applies automatically.</p>
 			<div class="cp-grid-3">
 				<div>
@@ -562,7 +554,6 @@ onMounted(async () => {
 									<ItemPicker v-model="row.item_code" :display-name="row.item_name" :supplier="form.lpo_type === 'Manual' ? '' : form.supplier" :disabled="form.lpo_type === 'Manual' && !form.supplier" :hide-code="true" :unique-items="true" @selected="selectItem(row, $event)" @cleared="clearItem(row)" />
 									<small v-if="row.item_code" class="cp-muted">{{ [row.item_code, row.controlled_item_type].filter(Boolean).join(" · ") }}</small>
 									<span v-if="row.controlled_procurement_catalog" class="cp-pill info" style="margin-left: 6px">Controlled</span>
-									<span v-if="needsSubmitApproval(row)" class="cp-pill warning" style="margin-left: 6px" title="Rate is above catalog; CEO approval on submit (PO-only for Consumable/Service)">Needs CEO approval on submit</span>
 									<span v-if="row.not_in_catalog" class="cp-pill warning" style="margin-left: 6px" title="Copied from a PO raised outside the catalog">Not in catalog: pick a catalog item</span>
 									<small v-if="!row.use_override" class="cp-muted" style="display: block">{{ orderAllocationLabel }}</small>
 									<button type="button" class="cp-link sm" @click="toggleLineAllocation(row)">{{ row.use_override ? "Use order allocation" : "Different project / BOQ for this line" }}</button>
@@ -581,11 +572,11 @@ onMounted(async () => {
 											class="cp-input"
 											:class="{ 'cp-input-warn': priceChangeReasonRequired(row, index) && !row.price_change_reason?.trim() }"
 											style="margin-top: 6px"
-											:placeholder="isPoOnlyItemType(row) ? 'Reason for higher PO rate (CEO approval)' : 'Reason for higher buying rate'"
+											placeholder="Reason for the higher buying rate"
 											:aria-required="priceChangeReasonRequired(row, index) ? 'true' : undefined"
 										/>
-										<small v-if="isPoOnlyItemType(row)" class="cp-hint" style="display: block; margin-top: 4px">
-											Required when the rate is above the catalog (CEO approval). Lower rates do not need approval.
+										<small class="cp-hint" style="display: block; margin-top: 4px">
+											Required when this catalog rate is above the current buying price.
 										</small>
 									</template>
 								</td>
@@ -613,7 +604,6 @@ onMounted(async () => {
 				<label class="cp-field"><span>Order discount amount</span><input v-model.number="form.discount_amount" class="cp-input" type="number" min="0" step="any" @input="form.additional_discount_percentage = 0" /></label>
 				<label class="cp-field"><span>Discount applied on</span><select v-model="form.apply_discount_on" class="cp-input"><option>Net Total</option><option>Grand Total</option></select></label>
 			</div>
-			<p v-if="priceApprovalStatus === 'Pending CEO'" class="cp-hint">Saving another change replaces the pending Consumable or Service rate proposal on this draft. Catalog item prices are already saved.</p>
 		</section>
 
 		<section class="cp-section">

@@ -83,30 +83,19 @@ class TestLpoWorkflow(UnitTestCase):
 		doc = frappe._dict(custom_lpo_type="", custom_is_provisional_po=1)
 		self.assertEqual(lpo_workflow.lpo_type(doc), "Open")
 
-	def test_manual_lpo_cannot_submit_outside_ceo_action(self):
+	def test_manual_lpo_submits_without_accounts_or_ceo(self):
 		doc = MagicMock()
 		doc.get.side_effect = {"controlled_procurement": 1, "custom_lpo_type": "Manual"}.get
-		doc.custom_lpo_approval_status = "Approved"
-		doc.flags.lpo_ceo_submit = False
-		with self.assertRaises(frappe.PermissionError):
-			lpo_workflow.before_submit_purchase_order(doc)
-
-	def test_manual_lpo_requires_approved_state_even_with_transition_flag(self):
-		doc = MagicMock()
-		doc.get.side_effect = {"controlled_procurement": 1, "custom_lpo_type": "Manual"}.get
-		doc.custom_lpo_approval_status = "Pending CEO"
-		doc.flags.lpo_ceo_submit = True
-		with self.assertRaises(frappe.PermissionError):
-			lpo_workflow.before_submit_purchase_order(doc)
+		doc.custom_lpo_approval_status = "Draft"
+		lpo_workflow.before_submit_purchase_order(doc)
 
 	@patch("construction_management.api.controlled_procurement._controlled_doc")
-	def test_generic_submit_rejects_manual_lpo(self, controlled_doc):
+	def test_generic_submit_accepts_manual_lpo(self, controlled_doc):
 		doc = controlled_doc.return_value
 		doc.docstatus = 0
 		doc.get.side_effect = {"controlled_procurement": 1, "custom_lpo_type": "Manual"}.get
-		with self.assertRaises(frappe.ValidationError):
-			controlled_procurement.submit_document("Purchase Order", "PO-1")
-		doc.submit.assert_not_called()
+		controlled_procurement.submit_document("Purchase Order", "PO-1")
+		doc.submit.assert_called_once()
 
 	@patch("construction_management.api.lpo_workflow.get_manual_lpo")
 	@patch("construction_management.api.lpo_workflow.frappe.get_roles", return_value=["Accounts User"])

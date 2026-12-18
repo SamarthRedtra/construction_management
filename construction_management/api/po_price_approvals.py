@@ -1,4 +1,4 @@
-"""Catalog buying rates are saved immediately. Consumable and Service rates on a Standard or Open order still wait for one CEO decision."""
+"""Catalog buying rates are saved immediately. A purchase-order rate is saved on the order and does not wait for approval."""
 
 from __future__ import annotations
 
@@ -63,19 +63,17 @@ def _kind(lpo_type=None, previous=None):
 
 
 def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=False, lpo_type=None):
-	"""Return Consumable/Service rate changes that still wait for CEO approval.
+	"""Validate catalog rate changes. The order keeps the typed rate, including Consumable and Service lines.
 
-	Catalog rates are written on save. With ``defer_po_only`` those PO-only lines are
-	skipped here and checked on submit instead.
+	``defer_po_only`` remains so existing callers keep their signature. Those lines are
+	never returned, because nothing is staged for approval.
 	"""
 	kind = _kind(lpo_type, previous)
 	old_rows = list(previous.items) if previous else []
-	changes = []
-	for index, row in enumerate(rows):
+	for row in rows:
 		code = row.get("item_code")
 		proposed = _rate(row.get("rate"))
-		po_only = _po_only(code, kind)
-		if defer_po_only and po_only:
+		if _po_only(code, kind):
 			continue
 		old = None
 		if previous and previous.supplier == supplier:
@@ -101,13 +99,8 @@ def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=Fa
 		list_info = frappe.db.get_value("Price List", price_list, ["buying", "enabled", "currency"], as_dict=True)
 		if not list_info or not cint(list_info.buying) or not cint(list_info.enabled) or list_info.currency != frappe.get_cached_value("Company", company, "default_currency"):
 			frappe.throw(_("Select an enabled buying Price List in the company currency before requesting this rate."))
-		if not po_only:
-			continue  # Catalog Item Price is written on save, including a first price or an increase.
-		changes.append({"index": index, "item_code": code, "rate": proposed, "reason": reason, "po_only": po_only,
-			"price_list": price_list, "old_po_rate": flt(old.rate) if old else active_rate,
-			"old_active_rate": active_rate, "old_active_supplier": active.get("supplier") or "",
-			"old_active_item_price": active.get("item_price") or ""})
-	return changes
+		continue  # Catalog Item Price is written on save, including a first price or an increase.
+	return []
 
 
 def _catalog_decrease_candidate(company, supplier, date, row, kind, previous=None, defer_po_only=False):
@@ -193,9 +186,7 @@ def _last_approved_price_event(doc) -> dict | None:
 
 
 def explain_po_price_submit_guidance(doc) -> dict:
-	"""Human-readable blockers for draft controlled PO submit (Procurement UI)."""
-	from construction_management.api.lpo_workflow import lpo_type
-
+	"""Draft submit is not held for a buying-rate or Manual LPO approval."""
 	status = doc.get("custom_po_price_status") or ""
 	base = {
 		"blocked": False,
@@ -207,167 +198,8 @@ def explain_po_price_submit_guidance(doc) -> dict:
 		"last_approved_at": "",
 		"last_approved_by": "",
 	}
-	if not cint(doc.get("controlled_procurement")) or cint(doc.docstatus) != 0:
-		return base
+	return base
 
-	kind = lpo_type(doc)
-	if kind == "Manual":
-		approval = doc.get("custom_lpo_approval_status") or "Draft"
-		if approval in {"Pending Accounts", "Pending CEO"}:
-			return {
-				**base,
-				"blocked": True,
-				"submit_action": "wait_manual_lpo",
-				"title": "Manual LPO approval in progress",
-				"message": _(
-					"This Manual LPO must complete Accounts and CEO approval on this page before it can be submitted."
-				),
-			}
-		if approval != "Approved":
-			return {
-				**base,
-				"blocked": True,
-				"submit_action": "request_manual_lpo",
-				"title": "Manual LPO approval required",
-				"message": _(
-					"Use Request approval on this page. Accounts and CEO must approve before this order is submitted."
-				),
-			}
-		if status in {"Pending Accounts", "Pending CEO"}:
-			return {
-				**base,
-				"blocked": True,
-				"submit_action": "wait_approval",
-				"title": "Buying-rate approval in progress",
-				"message": _(
-					"CEO price approval is still open for this Manual LPO. Complete it before submission."
-				),
-				"price_status": status,
-			}
-
-	if status in {"Pending Accounts", "Pending CEO"}:
-		return {
-			**base,
-			"blocked": True,
-			"submit_action": "wait_approval",
-			"title": _("CEO price approval in progress"),
-			"message": _(
-				"This order is waiting for CEO approval of the buying rates. "
-				"It submits automatically once approved. Track it under Catalog → Price requests."
-			),
-			"price_status": status,
-		}
-
-	if kind not in PO_ONLY_LPO_TYPES:
-		if status == "Needs Correction":
-			return {
-				**base,
-				"blocked": True,
-				"submit_action": "edit_and_save",
-				"title": _("Price approval needs correction"),
-				"message": _(
-					"The last price proposal was marked Needs Correction. Edit the order in Procurement, save, and submit again."
-				),
-				"price_status": status,
-			}
-		return base
-
-	approved_event = _last_approved_price_event(doc)
-	approved_changes = list(approved_event.get("changes") or []) if approved_event else []
-	approved_keys = _approved_lines(doc)
-	pending_lines = []
-	for index, item in enumerate(doc.get("items") or []):
-		if not _po_only(item.item_code, kind):
-			continue
-		if (index, item.item_code, flt(item.rate)) in approved_keys:
-			continue
-		try:
-			catalog = _current(item.item_code, doc.supplier, doc.company, doc.transaction_date)
-			catalog_rate = flt(catalog.get("rate")) if catalog.get("rate") is not None else None
-		except frappe.ValidationError:
-			catalog_rate = None
-		if catalog_rate is not None and not requires_ceo_price_approval(catalog_rate, flt(item.rate)):
-			continue  # At or below catalog: no CEO for PO-only decreases.
-		item_approved_rates = [
-			flt(change.get("rate"))
-			for change in approved_changes
-			if change.get("item_code") == item.item_code
-		]
-		if item_approved_rates and flt(item.rate) in item_approved_rates:
-			detail = _(
-				"This rate was CEO-approved earlier, but the line order changed (for example a new line was added above). "
-				"Submit again from Procurement to send it for CEO approval."
-			)
-			issue = "line_reordered"
-		elif item_approved_rates:
-			detail = _("Last CEO-approved rate for this item was {0}; current rate is {1}.").format(
-				item_approved_rates[-1], flt(item.rate)
-			)
-			issue = "rate_changed"
-		else:
-			detail = _(
-				"Consumable/Service rate on this PO needs CEO approval. The catalog buying price stays unchanged (PO-only)."
-			)
-			issue = "new_or_unapproved"
-		pending_lines.append(
-			{
-				"line_no": index + 1,
-				"item_code": item.item_code,
-				"description": (item.description or item.item_name or item.item_code or "")[:200],
-				"rate": flt(item.rate),
-				"issue": issue,
-				"detail": detail,
-				# With no catalog price, prepare_rates() fills the reason itself
-				# ("No catalog price for supplier …"), so only real increases need a typed reason.
-				"needs_price_change_reason": catalog_rate is not None
-				and not (item.get("custom_price_change_reason") or "").strip(),
-			}
-		)
-
-	if not pending_lines:
-		return base
-
-	needs_reason = any(row.get("needs_price_change_reason") for row in pending_lines)
-	ready_to_stage = False
-	if not needs_reason:
-		try:
-			ready_to_stage = bool(pending_po_only_changes(doc))
-		except (frappe.ValidationError, IndexError, KeyError):
-			ready_to_stage = False
-
-	if needs_reason:
-		submit_action = "add_reasons"
-		title = _("Price change reasons required")
-		message = _(
-			"Each line below needs a price change reason. Open Edit draft, add the reason on the rate field, save, then click Submit here (not ERPNext Desk)."
-		)
-	elif ready_to_stage:
-		submit_action = "send_for_ceo"
-		title = _("CEO approval required before submit")
-		message = _(
-			"Click Submit on this Procurement page to send the highlighted rates to the CEO (Catalog → Price requests). "
-			"The purchase order submits automatically after CEO approval."
-		)
-	else:
-		submit_action = "fix_rates"
-		title = _("Buying rates need attention")
-		message = _(
-			"Update the highlighted lines so each rate matches the supplier catalog or includes a valid change reason, then save and submit from Procurement."
-		)
-
-	if status == "Needs Correction":
-		message = _("The previous price decision is no longer valid. {0}").format(message)
-
-	return {
-		"blocked": True,
-		"submit_action": submit_action,
-		"title": title,
-		"message": message,
-		"price_status": status,
-		"pending_lines": pending_lines,
-		"last_approved_at": (approved_event or {}).get("at") or "",
-		"last_approved_by": (approved_event or {}).get("by") or "",
-	}
 
 
 def pending_po_only_changes(doc) -> list[dict]:
@@ -404,9 +236,6 @@ def validate_purchase_order(doc, method=None):
 		return
 	if getattr(frappe.flags, "controlled_po_price_apply", False):
 		return
-	# Always block submit while a price proposal is pending (API flag skips draft save checks).
-	if getattr(doc, "_action", None) == "submit" and doc.get("custom_po_price_status") in {"Pending Accounts", "Pending CEO"}:
-		frappe.throw(_("This Purchase Order is pending CEO price approval and cannot be submitted."), frappe.PermissionError)
 	if getattr(doc.flags, "controlled_procurement_api", False):
 		return  # Workspace endpoints supersede and stage proposals atomically.
 	previous = doc.get_doc_before_save() if not doc.is_new() else None
@@ -430,12 +259,8 @@ def validate_purchase_order(doc, method=None):
 
 
 def before_submit_purchase_order(doc, method=None):
-	if cint(doc.get("controlled_procurement")) and doc.get("custom_po_price_status") in {"Pending Accounts", "Pending CEO"}:
-		frappe.throw(_("This Purchase Order is pending CEO price approval and cannot be submitted."), frappe.PermissionError)
 	if cint(doc.get("controlled_procurement")) and any(flt(row.rate) <= 0 for row in doc.items):
-		frappe.throw(_("Every controlled Purchase Order item needs a positive approved rate."))
-	if pending_po_only_changes(doc):
-		frappe.throw(_("Consumable/Service prices on this Purchase Order need CEO approval. Submit it from Procurement to send it for approval."), frappe.PermissionError)
+		frappe.throw(_("Every controlled Purchase Order item needs a positive rate."))
 
 
 def validate_purchase_order_item(doc, method=None):

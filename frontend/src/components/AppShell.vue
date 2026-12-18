@@ -22,7 +22,6 @@ const nav = computed(() => {
 		{ to: "/purchase-orders", label: "Purchase Orders", icon: "cart", visible: ctx.can_purchase },
 		{ to: "/suppliers", label: "Suppliers", icon: "book", visible: ctx.can_purchase },
 		{ to: "/terms-templates", label: "LPO Terms", icon: "book", visible: ctx.can_purchase },
-		{ to: "/lpo-approvals", label: "LPO Approvals", icon: "clock", visible: ctx.can_approve_lpo },
 		{ to: "/receipts", label: "Receive Notes", icon: "inbox", visible: ctx.can_purchase },
 		{ to: "/invoices", label: "Purchase Invoices", icon: "invoice", visible: ctx.can_purchase, count: counts.unpaid_invoices },
 		{ to: "/transfers", label: "Material Transfers", icon: "swap", visible: ctx.can_transfer },

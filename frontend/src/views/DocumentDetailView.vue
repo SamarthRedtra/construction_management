@@ -49,21 +49,9 @@ const submitBlockedByPrice = computed(() => Boolean(poPriceGuidance.value?.block
 const canSubmit = computed(() => isDraft.value && !submitBlockedByPrice.value
 	&& (props.kind !== "orders" || poPriceGuidance.value?.submit_action !== "add_reasons")
 	&& (props.kind === "transfers" ? ctx.value.can_transfer : ctx.value.can_purchase))
-const submitButtonLabel = computed(() => {
-	if (busy.value) return "Submitting…"
-	if (poPriceGuidance.value?.submit_action === "send_for_ceo") return "Submit for CEO approval"
-	if (poPriceGuidance.value?.submit_action === "wait_approval") return "Awaiting CEO approval"
-	return "Submit"
-})
+const submitButtonLabel = computed(() => (busy.value ? "Submitting…" : "Submit"))
 const manualLpo = computed(() => props.kind === "orders" && doc.value?.custom_lpo_type === "Manual")
-const approvalStatus = computed(() => doc.value?.custom_lpo_approval_status || "Draft")
-const canEditDraft = computed(() => props.kind === "orders" && isControlled.value && isDraft.value && ctx.value.can_purchase
-
-	&& (doc.value?.custom_lpo_type !== "Manual" || !["Pending Accounts", "Pending CEO"].includes(doc.value?.custom_po_price_status))
-	&& !["Pending Accounts", "Pending CEO"].includes(approvalStatus.value) && (approvalStatus.value !== "Needs Correction" || doc.value?.owner === ctx.value.user || ctx.value.can_override_lpo))
-const canRequestApproval = computed(() => manualLpo.value && isDraft.value && ctx.value.can_purchase && ["Draft", "Needs Correction"].includes(approvalStatus.value)
-	&& (approvalStatus.value !== "Needs Correction" || doc.value?.owner === ctx.value.user || ctx.value.can_override_lpo))
-const canStageApprove = computed(() => manualLpo.value && isDraft.value && ((approvalStatus.value === "Pending Accounts" && ctx.value.can_approve_lpo_accounts) || (approvalStatus.value === "Pending CEO" && ctx.value.can_approve_lpo_ceo)))
+const canEditDraft = computed(() => props.kind === "orders" && isControlled.value && isDraft.value && ctx.value.can_purchase)
 const canEditStockDraft = computed(() => ["receipts", "transfers"].includes(props.kind) && isControlled.value && isDraft.value && (props.kind === "receipts" ? ctx.value.can_purchase : ctx.value.can_transfer))
 const canManageDocument = computed(() => props.kind === "transfers" ? ctx.value.can_transfer : ctx.value.can_purchase)
 const canDeleteDocument = computed(() => ["orders", "receipts", "transfers"].includes(props.kind) && isControlled.value && doc.value?.can_delete && canManageDocument.value && (isDraft.value || doc.value?.docstatus === 2))
@@ -72,7 +60,7 @@ const canAmendDocument = computed(() => isControlled.value && doc.value?.docstat
 const canReceive = computed(() => props.kind === "orders" && ctx.value.can_purchase && doc.value?.docstatus === 1
 	&& (doc.value?.custom_lpo_type === "Open" || doc.value?.custom_is_provisional_po || (doc.value.per_received || 0) < 100)
 	&& !["Closed", "On Hold"].includes(doc.value.status))
-const canUpdateItems = computed(() => props.kind === "orders" && doc.value?.docstatus === 1 && !["Pending Accounts", "Pending CEO"].includes(doc.value?.custom_po_price_status) && ctx.value.can_purchase && !["Closed", "Completed", "Delivered"].includes(doc.value.status))
+const canUpdateItems = computed(() => props.kind === "orders" && doc.value?.docstatus === 1 && ctx.value.can_purchase && !["Closed", "Completed", "Delivered"].includes(doc.value.status))
 const canInvoice = computed(() => ["orders", "receipts"].includes(props.kind) && doc.value?.docstatus === 1 && ctx.value.can_purchase
 	&& (doc.value.per_billed || 0) < 100 && !doc.value.is_return && !["Closed", "On Hold"].includes(doc.value.status))
 const canPay = computed(() => props.kind === "invoices" && doc.value?.docstatus === 1 && Number(doc.value.outstanding_amount) > 0 && ctx.value.can_purchase)
@@ -239,9 +227,7 @@ async function submit() {
 	try {
 		if (props.kind === "transfers") await refreshTransferStock()
 		const result = await call("submit_document", { doctype: config.value.doctype, name: props.docname })
-		if (result?.docstatus === 0 && result?.price_approval_status === "Pending CEO") {
-			toast(`${props.docname} sent to CEO for price approval. It submits automatically once approved.`)
-		} else if (result?.docstatus === 0 && doc.value?.po_price_submit_guidance?.blocked) {
+		if (result?.docstatus === 0 && doc.value?.po_price_submit_guidance?.blocked) {
 			toast(doc.value.po_price_submit_guidance.message || `${props.docname} could not be submitted yet.`)
 		} else {
 			toast(`${props.docname} submitted`)
@@ -275,11 +261,6 @@ async function orderAction(method, args = {}) {
 	} finally {
 		busy.value = false
 	}
-}
-
-function rejectApproval() {
-	const comment = window.prompt("Reason for rejecting this Manual LPO")
-	if (comment?.trim()) orderAction("reject_lpo", { comment: comment.trim() })
 }
 
 async function deleteDocument() {
@@ -337,9 +318,6 @@ onMounted(load)
 				<StatusPill :status="status" />
 				<RouterLink v-if="canEditDraft" :to="`/purchase-orders/${encodeURIComponent(doc.name)}/edit`" class="cp-btn">Edit draft</RouterLink>
 				<RouterLink v-if="canEditStockDraft" :to="`${config.path}/${encodeURIComponent(doc.name)}/edit`" class="cp-btn">Edit draft</RouterLink>
-				<button v-if="canRequestApproval" class="cp-btn brand" :disabled="busy" @click="orderAction('request_lpo_approval')">Request approval</button>
-				<button v-if="canStageApprove" class="cp-btn brand" :disabled="busy" @click="orderAction('approve_lpo')">Approve {{ approvalStatus === 'Pending Accounts' ? 'as Accounts' : 'as CEO' }}</button>
-				<button v-if="canStageApprove" class="cp-btn" :disabled="busy" @click="rejectApproval">Reject</button>
 				<button v-if="canDeleteDocument" class="cp-btn" :disabled="busy" @click="deleteDocument">{{ isDraft ? "Delete draft" : "Delete" }}</button>
 				<button v-if="canCancelDocument" class="cp-btn" :disabled="busy" @click="documentAction('cancel')">Cancel</button>
 				<button v-if="canAmendDocument" class="cp-btn" :disabled="busy" @click="documentAction('amend')">Amend</button>
@@ -357,13 +335,13 @@ onMounted(load)
 				<button v-if="canWriteOffSmallBalance" class="cp-btn" :disabled="busy" @click="writeOffOpen = true">Write off small balance</button>
 				<button v-if="canPay" class="cp-btn brand" @click="paymentOpen = true">Record payment</button>
 				<button v-if="canCreatePoPdc" class="cp-btn" @click="poPdcOpen = true">+ Post-dated cheque</button>
-				<button v-if="(canSubmit || poPriceGuidance?.submit_action === 'send_for_ceo') && !manualLpo" class="cp-btn brand" :disabled="busy || submitBlockedByPrice" :title="poPriceGuidance?.message || ''" @click="confirmOpen = true">{{ submitButtonLabel }}</button>
+				<button v-if="canSubmit" class="cp-btn brand" :disabled="busy || submitBlockedByPrice" :title="poPriceGuidance?.message || ''" @click="confirmOpen = true">{{ submitButtonLabel }}</button>
 				<a v-if="!isControlled" class="cp-btn" :href="deskUrl" target="_blank">Open in Desk ↗</a>
 			</template>
 		</PageHeader>
 
 		<div v-if="!isControlled" class="cp-banner">Raised outside Controlled Procurement — view, print, email, comment, submit and receive here; edit the draft in Desk.</div>
-		<div v-else-if="isDraft" class="cp-banner">{{ ['Pending Accounts', 'Pending CEO'].includes(doc.custom_po_price_status) && manualLpo ? `${doc.custom_po_price_status} Price Approval — this Manual LPO is locked until the buying rates are approved.` : manualLpo ? `Manual LPO — ${approvalStatus}. Accounts and CEO approval are required before submission.` : `Draft — not posted yet. Submit it to ${kind === 'orders' ? 'send the order to the supplier' : kind === 'invoices' ? 'book the payable' : 'post it to stock'}.` }}</div>
+		<div v-else-if="isDraft" class="cp-banner">Draft — not posted yet. Submit it to {{ kind === 'orders' ? 'send the order to the supplier' : kind === 'invoices' ? 'book the payable' : 'post it to stock' }}.</div>
 		<div v-if="kind === 'orders' && poPriceGuidance?.blocked && poPriceGuidance.title" class="cp-banner cp-warn" role="status">
 			<strong>{{ poPriceGuidance.title }}</strong>
 			<p style="margin: 8px 0 0">{{ poPriceGuidance.message }}</p>
@@ -397,7 +375,6 @@ onMounted(load)
 				<RouterLink to="/catalog/prices" class="cp-link">All price requests</RouterLink>
 			</div>
 		</div>
-		<div v-else-if="kind === 'orders' && ['Pending Accounts', 'Pending CEO'].includes(doc.custom_po_price_status)" class="cp-banner">A Consumable or Service rate on this order is still waiting for CEO approval. Catalog item prices are saved when the order is saved. <span v-if="!manualLpo">You may edit the draft; saving replaces this proposal with the latest one.</span> <RouterLink to="/catalog/prices">View price requests</RouterLink></div>
 		<div v-if="kind === 'orders' && doc.custom_po_price_history" class="cp-banner"><strong>Price decisions:</strong> <span v-for="(event, index) in JSON.parse(doc.custom_po_price_history || '[]')" :key="index">{{ event.action }} by {{ event.by }} on {{ event.at }}{{ event.comment ? ` — ${event.comment}` : '' }}<br /></span></div>
 		<div v-if="kind === 'transfers' && isDraft && doc.items?.some((row) => transferStockState(row.item_code) === 'short')" class="cp-banner cp-stock-shortage" role="status">⚠ Requested transfer quantity exceeds current stock in {{ doc.from_warehouse }}. You can keep this draft, but check stock before submitting.</div>
 		<div v-if="doc.previous_revision || doc.next_revision" class="cp-banner">

@@ -153,8 +153,9 @@ class TestPOPriceApprovals(UnitTestCase):
 			items=[frappe._dict(item_code="CONS-1", rate=68, description="Backing rod", custom_price_change_reason="")],
 		)
 		guidance = approvals.explain_po_price_submit_guidance(doc)
-		self.assertFalse(guidance["pending_lines"][0]["needs_price_change_reason"])
-		self.assertEqual(guidance["submit_action"], "send_for_ceo")
+		self.assertFalse(guidance["blocked"])
+		self.assertEqual(guidance["pending_lines"], [])
+		self.assertEqual(guidance["submit_action"], "submit")
 
 	@patch.object(approvals, "_po_only", return_value=True)
 	@patch.object(approvals, "_current", return_value={"rate": 10, "price_list": "Standard Buying"})
@@ -170,8 +171,8 @@ class TestPOPriceApprovals(UnitTestCase):
 			items=[frappe._dict(item_code="CONS-1", rate=12, description="Fuel", custom_price_change_reason="")],
 		)
 		guidance = approvals.explain_po_price_submit_guidance(doc)
-		self.assertTrue(guidance["pending_lines"][0]["needs_price_change_reason"])
-		self.assertEqual(guidance["submit_action"], "add_reasons")
+		self.assertFalse(guidance["blocked"])
+		self.assertEqual(guidance["submit_action"], "submit")
 
 	@patch.object(approvals, "_po_only", return_value=False)
 	@patch.object(approvals.prices, "approved_price_write")
@@ -236,47 +237,42 @@ class TestPOPriceApprovals(UnitTestCase):
 	@patch.object(approvals, "_current", return_value={"rate": None, "price_list": ""})
 	def test_supplier_without_catalog_price_gets_automatic_reason(self, *_):
 		rows = [{"item_code": "CP-DIESEL", "rate": 18, "rate_edited": 1, "price_change_reason": ""}]
-		changes = approvals.prepare_rates("SKADA", "AL HANEN FUELS", "2026-09-28", rows, lpo_type="Open")
-		self.assertEqual(len(changes), 1)
-		self.assertEqual(changes[0]["reason"], "No catalog price for supplier AL HANEN FUELS")
-		self.assertIsNone(changes[0]["old_active_rate"])
+		self.assertEqual(approvals.prepare_rates("SKADA", "AL HANEN FUELS", "2026-09-28", rows, lpo_type="Open"), [])
 
 	def test_zero_rate_is_rejected(self):
 		with self.assertRaises(frappe.ValidationError):
 			approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", [{"item_code": "ITEM-1", "rate": 0}])
 
-	def test_pending_draft_cannot_be_submitted(self):
-		doc = frappe._dict(controlled_procurement=1, custom_po_price_status="Pending CEO",
-			items=[frappe._dict(rate=10)])
-		with self.assertRaises(frappe.PermissionError):
-			approvals.before_submit_purchase_order(doc)
+	def test_pending_price_status_does_not_block_submit(self):
+		doc = SimpleNamespace(controlled_procurement=1, custom_po_price_status="Pending CEO",
+			items=[SimpleNamespace(rate=10)])
+		doc.get = lambda key, default=None: getattr(doc, key, default)
+		approvals.before_submit_purchase_order(doc)
 
-	def test_validate_blocks_submit_even_with_api_flag(self):
+	def test_validate_allows_submit_with_pending_price(self):
 		doc = frappe._dict(
 			controlled_procurement=1,
 			custom_po_price_status="Pending CEO",
 			_action="submit",
 			flags=SimpleNamespace(controlled_procurement_api=True),
 		)
-		with self.assertRaisesRegex(frappe.PermissionError, "cannot be submitted"):
-			approvals.validate_purchase_order(doc)
+		approvals.validate_purchase_order(doc)
 
 	@patch("construction_management.api.controlled_procurement._controlled_doc")
-	@patch("construction_management.api.controlled_procurement.frappe.db.get_value", return_value="Pending CEO")
-	def test_submit_document_blocks_pending_price_po(self, get_value, controlled_doc):
+	def test_submit_document_submits_pending_price_po(self, controlled_doc):
 		from construction_management.api import controlled_procurement as procurement
 
 		doc = MagicMock()
+		doc.name = "PO-1"
 		doc.docstatus = 0
 		doc.controlled_procurement = 1
 		doc.get = MagicMock(side_effect=lambda key, default=None: {
 			"controlled_procurement": 1, "custom_lpo_type": "Standard",
 		}.get(key, default))
 		controlled_doc.return_value = doc
-		with patch("construction_management.api.lpo_workflow.lpo_type", return_value="Standard"):
-			with self.assertRaisesRegex(frappe.PermissionError, "cannot be submitted"):
-				procurement.submit_document("Purchase Order", "PO-1")
-		doc.submit.assert_not_called()
+		result = procurement.submit_document("Purchase Order", "PO-1")
+		doc.submit.assert_called_once()
+		self.assertEqual(result["name"], "PO-1")
 
 	@patch.object(approvals.prices, "_require_company")
 	@patch.object(approvals.prices, "has_explicit_ceo_role", return_value=False)
@@ -402,10 +398,9 @@ class TestPOPriceApprovals(UnitTestCase):
 			),
 		)
 		guidance = approvals.explain_po_price_submit_guidance(doc)
-		self.assertTrue(guidance["blocked"])
-		self.assertEqual(guidance["submit_action"], "send_for_ceo")
-		self.assertEqual(len(guidance["pending_lines"]), 1)
-		self.assertEqual(guidance["pending_lines"][0]["issue"], "line_reordered")
+		self.assertFalse(guidance["blocked"])
+		self.assertEqual(guidance["submit_action"], "submit")
+		self.assertEqual(guidance["pending_lines"], [])
 
 	@patch.object(approvals, "_po_only", return_value=True)
 	@patch.object(approvals, "prepare_rates", return_value=[{"index": 0, "item_code": "CONS-1", "rate": 99, "po_only": True}])

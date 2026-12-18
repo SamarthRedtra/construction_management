@@ -14,7 +14,7 @@ onMounted(async () => {
 	try {
 		session.context = await call("get_workspace_context")
 		if (!session.context.can_purchase && !session.context.can_transfer && router.currentRoute.value.path === "/dashboard") {
-			router.replace(session.context.can_approve_lpo ? "/lpo-approvals" : "/catalog")
+			router.replace("/catalog")
 		}
 	} catch (requestError) {
 		error.value = requestError.message || "Unable to load Controlled Procurement."

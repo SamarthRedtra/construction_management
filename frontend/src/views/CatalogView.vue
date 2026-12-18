@@ -465,7 +465,7 @@ onMounted(() => {
 	<Modal v-if="supplierLinking" :title="`Add supplier to ${selectedItemCodes.size} selected item(s)`" @close="supplierLinking = false">
 		<form id="cp-supplier-link-form" class="cp-stack" @submit.prevent="createSupplierLinkRequest">
 			<CatalogOriginChoice v-model="accountOrigin" :can-choose="ctx.can_create_catalog_as_accounts && ctx.can_purchase" />
-			<p class="cp-muted">This creates one catalog request. It adds the selected supplier only after the normal approval workflow; buying prices are not changed.</p>
+			<p class="cp-muted">This adds the selected supplier now. Buying prices are not changed.</p>
 			<LinkSelect v-model="supplierLinkForm.supplier" doctype="Supplier" label="Supplier" :required="true" :filters="{ disabled: 0 }" />
 		</form>
 		<template #footer><button class="cp-btn" @click="supplierLinking = false">Cancel</button><button class="cp-btn primary" form="cp-supplier-link-form" type="submit" :disabled="supplierLinkSaving">{{ supplierLinkSaving ? "Submitting…" : "Submit catalog request" }}</button></template>
@@ -474,7 +474,7 @@ onMounted(() => {
 	<Modal v-if="groupChanging" :title="`Change group for ${selectedItemCodes.size} selected item(s)`" @close="groupChanging = false">
 		<form id="cp-group-change-form" class="cp-stack" @submit.prevent="createItemGroupChangeRequest">
 			<CatalogOriginChoice v-model="accountOrigin" :can-choose="ctx.can_create_catalog_as_accounts && ctx.can_purchase" />
-			<p class="cp-muted">This creates one catalog request. The Item Group changes only after normal approval; item codes, stock, UOMs, suppliers, and prices are not changed.</p>
+			<p class="cp-muted">The Item Group changes now. Item codes, stock, UOMs, suppliers, and prices are not changed.</p>
 			<LinkSelect v-model="groupChangeForm.item_group" doctype="Item Group" label="Item group" :required="true" :filters="{ is_group: 0 }" />
 		</form>
 		<template #footer><button class="cp-btn" @click="groupChanging = false">Cancel</button><button class="cp-btn primary" form="cp-group-change-form" type="submit" :disabled="groupChangeSaving">{{ groupChangeSaving ? "Submitting…" : "Submit catalog request" }}</button></template>
@@ -482,10 +482,10 @@ onMounted(() => {
 
 	<Modal v-if="disableItem" :title="`Disable catalog item · ${disableItem.item_name}`" @close="disableItem = null">
 		<form id="cp-disable-item-form" class="cp-stack" @submit.prevent="submitDisable">
-			<p class="cp-muted">{{ ctx.can_approve_catalog_ceo ? "This will disable the item immediately." : "The item remains available until CEO approval." }} Historical orders, stock, and accounts records are preserved.</p>
+			<p class="cp-muted">This disables the item now. Historical orders, stock, and accounts records are preserved.</p>
 			<label class="cp-field"><span>Reason<i>*</i></span><textarea v-model="disableReason" class="cp-input" rows="3" required /></label>
 		</form>
-		<template #footer><button class="cp-btn" @click="disableItem = null">Cancel</button><button class="cp-btn primary" form="cp-disable-item-form" type="submit" :disabled="disabling">{{ disabling ? "Submitting…" : ctx.can_approve_catalog_ceo ? "Disable item" : "Submit disable request" }}</button></template>
+		<template #footer><button class="cp-btn" @click="disableItem = null">Cancel</button><button class="cp-btn primary" form="cp-disable-item-form" type="submit" :disabled="disabling">{{ disabling ? "Disabling…" : "Disable item" }}</button></template>
 	</Modal>
 
 	<Modal v-if="priceItem" :title="`Request buying price · ${priceItem.item_name}`" @close="priceItem = null">
@@ -516,7 +516,7 @@ onMounted(() => {
 				<LinkSelect v-model="itemForm.item_group" doctype="Item Group" label="Item group" :required="true" :filters="{ is_group: 0 }" />
 				<LinkSelect v-model="itemForm.stock_uom" doctype="UOM" label="Stock UOM" :required="true" :disabled="!!existingCatalogMatch" />
 				<LinkSelect v-model="itemForm.supplier" doctype="Supplier" label="Supplier" :required="true" />
-				<label class="cp-field"><span>Buying rate</span><input v-model.number="itemForm.rate" type="number" min="0" step="any" class="cp-input" /><small class="cp-hint">A positive rate is approved by Accounts, then the CEO, before it becomes active.</small></label>
+				<label class="cp-field"><span>Buying rate</span><input v-model.number="itemForm.rate" type="number" min="0" step="any" class="cp-input" /><small class="cp-hint">A positive rate is saved with the item.</small></label>
 				<LinkSelect v-if="itemForm.item_type === 'Asset'" v-model="itemForm.asset_category" doctype="Asset Category" label="Asset category" placeholder="Company default" />
 				<LinkSelect v-if="itemForm.item_type === 'Service'" v-model="itemForm.expense_account" doctype="Account" label="Service expense account" placeholder="Company default" :filters="{ company: itemForm.company, is_group: 0 }" />
 			</div>
@@ -525,14 +525,14 @@ onMounted(() => {
 		</form>
 		<template #footer>
 			<button class="cp-btn" @click="creating = false">Cancel</button>
-			<button type="submit" form="cp-item-form" class="cp-btn primary" :disabled="saving">{{ saving ? "Saving…" : "Submit request" }}</button>
+			<button type="submit" form="cp-item-form" class="cp-btn primary" :disabled="saving">{{ saving ? "Saving…" : "Save item" }}</button>
 		</template>
 	</Modal>
 
 	<Modal v-if="editingItem" :title="`Edit catalog item · ${itemEditForm.item_code}`" wide @close="editingItem = false">
 		<form id="cp-item-edit-form" class="cp-stack" @submit.prevent="createItemEditRequest">
 			<CatalogOriginChoice v-model="accountOrigin" :can-choose="ctx.can_create_catalog_as_accounts && ctx.can_purchase" />
-			<p class="cp-hint">Item Code is permanent. All changes below take effect only after Accounts and CEO approval.</p>
+			<p class="cp-hint">Item Code is permanent. These changes are saved immediately.</p>
 			<div class="cp-grid-2">
 				<label class="cp-field"><span>Item code</span><input :value="itemEditForm.item_code" class="cp-input" disabled /></label>
 				<label class="cp-field"><span>Item type<i>*</i></span><select v-model="itemEditForm.item_type" class="cp-input"><option>Stockable</option><option>Consumable</option><option>Asset</option><option>Service</option></select></label>
@@ -545,7 +545,7 @@ onMounted(() => {
 				<LinkSelect v-if="itemEditForm.item_type === 'Service'" v-model="itemEditForm.expense_account" doctype="Account" label="Service expense account" :filters="{ company: itemEditForm.company, is_group: 0 }" />
 			</div>
 		</form>
-		<template #footer><button class="cp-btn" @click="editingItem = false">Cancel</button><button type="submit" form="cp-item-edit-form" class="cp-btn primary" :disabled="itemEditSaving">{{ itemEditSaving ? 'Submitting…' : 'Submit for approval' }}</button></template>
+		<template #footer><button class="cp-btn" @click="editingItem = false">Cancel</button><button type="submit" form="cp-item-edit-form" class="cp-btn primary" :disabled="itemEditSaving">{{ itemEditSaving ? 'Saving…' : 'Save changes' }}</button></template>
 	</Modal>
 
 	<Modal v-if="importState" title="Import catalog workbook" @close="importState.stage === 'preview' && (importState = null)">
@@ -569,7 +569,7 @@ onMounted(() => {
 		</template>
 		<template v-if="importState.stage === 'preview'" #footer>
 			<button class="cp-btn" @click="importState = null">Cancel</button>
-			<button class="cp-btn primary" :disabled="importState.preview.errors.length" @click="confirmImport">Submit for approval</button>
+			<button class="cp-btn primary" :disabled="importState.preview.errors.length" @click="confirmImport">Import items</button>
 		</template>
 	</Modal>
 

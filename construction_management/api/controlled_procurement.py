@@ -1487,8 +1487,6 @@ def update_purchase_order(name: str, data: str | dict) -> dict:
 	doc = _controlled_doc("Purchase Order", name, "write")
 	if doc.docstatus != 0 or not cint(doc.controlled_procurement):
 		frappe.throw(_("Only a controlled draft Purchase Order can be edited here."))
-	if doc.get("custom_lpo_approval_status") in {"Pending Accounts", "Pending CEO"}:
-		frappe.throw(_("This Manual LPO is awaiting approval."))
 	if doc.get("custom_lpo_approval_status") == "Needs Correction" and doc.owner != frappe.session.user and "System Manager" not in _roles():
 		frappe.throw(_("Only the creator can correct this Manual LPO."), frappe.PermissionError)
 	data = _as_dict(data)
@@ -2157,8 +2155,6 @@ def update_purchase_order_items(name: str, items: str | list) -> dict:
 	update_child_qty_rate = _erpnext_update_child_qty_rate()
 
 	po = _controlled_doc("Purchase Order", name, "write")
-	if po.get("custom_po_price_status") in {"Pending Accounts", "Pending CEO"}:
-		frappe.throw(_("This Purchase Order is locked pending CEO price approval."))
 	if po.docstatus != 1:
 		frappe.throw(_("Only submitted purchase orders can be updated this way; edit the draft instead."))
 	if po.status in ("Closed", "Completed", "Delivered"):
@@ -2188,12 +2184,13 @@ def update_purchase_order_items(name: str, items: str | list) -> dict:
 		from construction_management.api import po_price_approvals
 		for row in items:
 			row.setdefault("rate_edited", True)
-		changes = po_price_approvals.prepare_rates(po.company, po.supplier, po.transaction_date, items, po)
+		po_price_approvals.prepare_rates(po.company, po.supplier, po.transaction_date, items, po)
 		po_price_approvals.apply_catalog_decreases_from_rows(po, po.company, po.supplier, po.transaction_date, items, previous=po)
-		if changes:
-			po_price_approvals.stage(po, changes, trans_items)
-			return {"name": name, "price_approval_status": frappe.db.get_value("Purchase Order", name, "custom_po_price_status")}
-	update_child_qty_rate("Purchase Order", json.dumps(trans_items), name)
+	frappe.flags.controlled_po_price_apply = True
+	try:
+		update_child_qty_rate("Purchase Order", json.dumps(trans_items), name)
+	finally:
+		frappe.flags.controlled_po_price_apply = False
 	return {"name": name}
 
 
@@ -2519,21 +2516,6 @@ def submit_document(doctype: str, name: str) -> dict:
 	doc = _controlled_doc(doctype, name, "submit")
 	if doc.docstatus != 0:
 		frappe.throw(_("{0} is not a draft.").format(name))
-	if doctype == "Purchase Order":
-		from construction_management.api.lpo_workflow import lpo_type
-		if cint(doc.get("controlled_procurement")) and lpo_type(doc) == "Manual":
-			frappe.throw(_("Send this Manual LPO for Accounts and CEO approval instead of submitting it directly."))
-		# Defense in depth: do not rely only on before_submit when API flag skips validate.
-		price_status = frappe.db.get_value("Purchase Order", name, "custom_po_price_status")
-		if cint(doc.get("controlled_procurement")) and price_status in {"Pending Accounts", "Pending CEO"}:
-			frappe.throw(_("This Purchase Order is pending CEO price approval and cannot be submitted."), frappe.PermissionError)
-		if cint(doc.get("controlled_procurement")):
-			from construction_management.api import po_price_approvals
-			changes = po_price_approvals.pending_po_only_changes(doc)
-			if changes:
-				po_price_approvals.stage(doc, changes, submit_on_approval=True)
-				return {"doctype": doctype, "name": doc.name, "docstatus": frappe.db.get_value(doctype, name, "docstatus"),
-					"price_approval_status": frappe.db.get_value(doctype, name, "custom_po_price_status")}
 	doc.flags.controlled_procurement_api = True
 	doc.submit()
 	return {"doctype": doctype, "name": doc.name, "docstatus": doc.docstatus}
@@ -3334,6 +3316,33 @@ def _validate_catalog_disable_row(row) -> None:
 
 
 @frappe.whitelist(methods=["POST"])
+def _apply_catalog_request_now(doc) -> str:
+	"""Write the catalog rows now. A failed apply is saved as Needs Correction and does not keep partial item changes."""
+	previous_source = getattr(frappe.flags, "controlled_catalog_price_source", None)
+	frappe.flags.controlled_catalog_price_source = doc.name
+	_clear_catalog_approval_email(doc)
+	frappe.db.savepoint("catalog_apply")
+	try:
+		try:
+			_materialize_catalog_request_items(doc)
+			doc.status = "Approved"
+			doc.rejection_reason = ""
+			_append_catalog_log(doc, "Applied")
+			doc.save(ignore_permissions=True)
+			return doc.status
+		except Exception as error:
+			frappe.db.rollback(save_point="catalog_apply")
+			doc = frappe.get_doc(doc.doctype, doc.name)
+			_clear_catalog_approval_email(doc)
+			doc.status = "Needs Correction"
+			doc.rejection_reason = str(error)[:1000]
+			_append_catalog_log(doc, "Could not apply", doc.rejection_reason)
+			doc.save(ignore_permissions=True)
+			return doc.status
+	finally:
+		frappe.flags.controlled_catalog_price_source = previous_source
+
+
 def create_catalog_disable_request(item_code: str, reason: str, company: str = "") -> dict:
 	if not _can_request_catalog_disable():
 		frappe.throw(_("Only Accounts Manager, Purchase Manager, or CEO can request item disabling."), frappe.PermissionError)
@@ -3352,19 +3361,13 @@ def create_catalog_disable_request(item_code: str, reason: str, company: str = "
 	})
 	_append_catalog_log(doc, "Created disable request", reason)
 	doc.insert(ignore_permissions=True)
-	if _catalog_ceo():
-		_materialize_catalog_request(doc)
-		doc.status = "Approved"
-		_append_catalog_log(doc, "Approved by CEO", reason)
-		doc.save(ignore_permissions=True)
-	else:
-		_queue_catalog_notices(doc)
+	_apply_catalog_request_now(doc)
 	return {"name": doc.name, "status": doc.status}
 
 
 @frappe.whitelist(methods=["POST"])
 def create_catalog_request(data: str | dict) -> dict:
-	"""Create a catalog change request; only approval materializes Item records."""
+	"""Create a catalog change and write the Item records in the same request."""
 	data = _as_dict(data)
 	# Purchase users may queue Link Supplier from a PO; other catalog edits stay Catalog-role only.
 	_require(CATALOG_ROLES | PURCHASE_ROLES if data.get("supplier_link_only") else CATALOG_ROLES)
@@ -3394,7 +3397,7 @@ def create_catalog_request(data: str | dict) -> dict:
 	})
 	_append_catalog_log(doc, "Created", f"Origin: {origin}")
 	doc.insert(ignore_permissions=True)
-	_queue_catalog_notices(doc)
+	_apply_catalog_request_now(doc)
 	return {"name": doc.name, "status": doc.status}
 
 
@@ -3607,7 +3610,6 @@ def resubmit_catalog_request(name: str, data: str | dict | None = None) -> dict:
 	else:
 		rows, changes = _catalog_correction_rows(doc, payload.get("items"))
 		doc.set("items", rows)
-	doc.status = "Pending CEO" if _is_catalog_disable_request(doc) else _catalog_request_status(doc.request_origin or "Purchase")
 	doc.rejection_reason = ""
 	doc.price_notified_users = ""
 	doc.price_notification_status = ""
@@ -3615,7 +3617,7 @@ def resubmit_catalog_request(name: str, data: str | dict | None = None) -> dict:
 	_clear_catalog_approval_email(doc)
 	_append_catalog_log(doc, "Resubmitted", changes[:1000])
 	doc.save(ignore_permissions=True)
-	_queue_catalog_notices(doc)
+	_apply_catalog_request_now(doc)
 	return {"name": doc.name, "status": doc.status}
 
 
@@ -3724,7 +3726,7 @@ def _catalog_item_stock_flags(item_code, item_type, asset_category=None) -> dict
 def _materialize_catalog_request_items(doc) -> None:
 	materialized = {}
 	for row in doc.items:
-		if row.action == "Disable":
+		if getattr(row, "action", "") == "Disable":
 			_disable_catalog_item(row)
 			continue
 		if getattr(row, "action", "") == "Adopt":

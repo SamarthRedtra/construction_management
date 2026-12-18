@@ -105,6 +105,30 @@ class TestControlledPriceRequests(UnitTestCase):
 		approve.assert_called_once()
 		notice.assert_not_called()
 
+	@patch.object(catalog, "_apply_catalog_request_now")
+	@patch.object(catalog.frappe, "get_doc")
+	@patch.object(catalog, "_append_catalog_log")
+	@patch.object(catalog, "_catalog_request_row", return_value={"item_code": "ITEM-1", "item_name": "Item"})
+	@patch.object(catalog, "_catalog_request_origin", return_value="Purchase")
+	@patch.object(catalog, "_catalog_request_status", return_value="Pending Accounts")
+	@patch.object(catalog, "_allowed_companies", return_value=["MRG"])
+	@patch.object(catalog, "_require")
+	def test_catalog_request_is_applied_in_the_same_call(
+		self, require, companies, status, origin, row, log, get_doc, apply,
+	):
+		doc = MagicMock()
+		doc.name = "CCR-1"
+		get_doc.return_value = doc
+
+		def mark(document):
+			document.status = "Approved"
+			return "Approved"
+
+		apply.side_effect = mark
+		result = catalog.create_catalog_request({"company": "MRG", "items": [{"item_name": "Item"}]})
+		self.assertEqual(result["status"], "Approved")
+		apply.assert_called_once_with(doc)
+
 	@patch.object(prices, "_price", return_value=frappe._dict(name="IP-1", price_list_rate=10, modified="2026-10-01 00:00:00"))
 	@patch.object(prices, "_save_request")
 	@patch.object(prices, "now_datetime", return_value="2026-10-02 00:00:00")
