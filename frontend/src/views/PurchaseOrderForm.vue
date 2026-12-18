@@ -562,7 +562,7 @@ onMounted(async () => {
 								<td><input v-model.number="row.qty" class="cp-input num" type="number" min="0.0001" step="any" required /></td>
 								<td><span class="cp-muted">{{ row.stock_uom || "—" }}</span></td>
 								<td>
-									<input v-model.number="row.rate" class="cp-input num" type="number" min="0.000001" step="any" :title="row.price_loading ? 'Loading buying price…' : ''" @input="row.rate_edited = true; row.price_missing = false" />
+									<input v-model.number="row.rate" class="cp-input num" type="number" min="0" step="any" :title="row.price_loading ? 'Loading buying price…' : ''" @input="row.rate_edited = true; row.price_missing = false" />
 									<small v-if="row.price_loading" class="cp-hint">Loading price…</small>
 									<small v-else-if="row.price_missing" class="cp-overdue">No buying price; enter a rate</small>
 									<template v-if="showPriceChangeReason(row, index)">

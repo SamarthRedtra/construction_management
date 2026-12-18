@@ -560,14 +560,36 @@ def _validate_issue_qty(source_doctype, source_line_name, qty):
 		)
 
 
-def _validate_stock_availability(warehouse, item_code, qty):
-	available = get_available_stock(warehouse, item_code)
+def _validate_stock_availability(warehouse, item_code, qty, posting_date=None, posting_time=None):
+	"""The issue follows its source, so the balance is the ledger at the issue time.
+
+	Today's bin can be zero after a later stock count even though the receipt, already
+	posted at this same time, has just put the quantity in.
+	"""
+	available = _stock_at_issue_time(warehouse, item_code, posting_date, posting_time)
 	if available < qty:
 		frappe.throw(
 			_("Insufficient stock for item {0} in warehouse {1}. Available: {2}, Required: {3}").format(
 				item_code, warehouse, available, qty
 			)
 		)
+
+
+def _stock_at_issue_time(warehouse, item_code, posting_date, posting_time):
+	if not posting_date:
+		return get_available_stock(warehouse, item_code)
+	from erpnext.stock.stock_ledger import get_previous_sle
+
+	# `<=` includes the source ledger row when the issue uses the source timestamp.
+	previous = get_previous_sle(
+		{
+			"item_code": item_code,
+			"warehouse": warehouse,
+			"posting_date": posting_date,
+			"posting_time": posting_time or "23:59:59.999999",
+		}
+	)
+	return flt(previous.get("qty_after_transaction")) if previous else 0
 
 
 def _group_rows_by_source(rows):
@@ -634,7 +656,9 @@ def _create_material_issue_for_source(
 		if source_line:
 			_validate_issue_qty(first["source_doctype"], source_line, qty)
 
-		_validate_stock_availability(row["warehouse"], row["item_code"], qty)
+		_validate_stock_availability(
+			row["warehouse"], row["item_code"], qty, se.posting_date, se.posting_time
+		)
 
 		item_row = {
 			"item_code": row["item_code"],

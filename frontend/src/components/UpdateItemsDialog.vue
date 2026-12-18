@@ -71,7 +71,7 @@ async function save() {
 							</td>
 							<td class="num">{{ formatNumber(row.received_qty) }}</td>
 							<td><input v-model.number="row.qty" class="cp-input num" type="number" step="any" :min="Math.max(row.received_qty, 0.0001)" required /></td>
-							<td><input v-model.number="row.rate" class="cp-input num" type="number" step="any" min="0.000001" :disabled="row.billed" :title="row.billed ? 'Already billed — rate is locked' : ''" /><input v-if="controlled && Number(row.rate) !== Number(row.original_rate)" v-model="row.price_change_reason" class="cp-input" style="margin-top: 6px" placeholder="Reason for changed price" /></td>
+							<td><input v-model.number="row.rate" class="cp-input num" type="number" step="any" min="0" :disabled="row.billed" :title="row.billed ? 'Already billed — rate is locked' : ''" /><input v-if="controlled && Number(row.rate) !== Number(row.original_rate)" v-model="row.price_change_reason" class="cp-input" style="margin-top: 6px" placeholder="Reason for changed price" /></td>
 							<td>
 								<VatSelect v-if="!row.docname" v-model="row.vat" />
 								<span v-else class="cp-muted" title="Existing lines keep their VAT">{{ VAT_LABELS[row.vat] }}</span>

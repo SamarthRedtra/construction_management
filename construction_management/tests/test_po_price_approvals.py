@@ -239,9 +239,26 @@ class TestPOPriceApprovals(UnitTestCase):
 		rows = [{"item_code": "CP-DIESEL", "rate": 18, "rate_edited": 1, "price_change_reason": ""}]
 		self.assertEqual(approvals.prepare_rates("SKADA", "AL HANEN FUELS", "2026-09-28", rows, lpo_type="Open"), [])
 
-	def test_zero_rate_is_rejected(self):
+	def test_zero_rate_stays_on_the_order(self):
+		rows = [{"item_code": "ITEM-1", "rate": 0, "rate_edited": True}]
+		self.assertEqual(approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", rows), [])
+
+	def test_negative_rate_is_rejected(self):
 		with self.assertRaises(frappe.ValidationError):
-			approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", [{"item_code": "ITEM-1", "rate": 0}])
+			approvals.prepare_rates("MRG", "SUP-1", "2026-10-02", [{"item_code": "ITEM-1", "rate": -1}])
+
+	@patch.object(approvals.prices, "approved_price_write")
+	def test_zero_order_rate_does_not_change_the_item_price(self, write):
+		approvals.apply_catalog_decreases_from_rows(
+			frappe._dict(name="PO-1"), "MRG", "SUP-1", "2026-10-02",
+			[{"item_code": "ITEM-1", "rate": 0, "rate_edited": True}],
+		)
+		write.assert_not_called()
+
+	def test_zero_rate_does_not_block_submit(self):
+		doc = SimpleNamespace(controlled_procurement=1, items=[SimpleNamespace(rate=0)])
+		doc.get = lambda key, default=None: getattr(doc, key, default)
+		approvals.before_submit_purchase_order(doc)
 
 	def test_pending_price_status_does_not_block_submit(self):
 		doc = SimpleNamespace(controlled_procurement=1, custom_po_price_status="Pending CEO",

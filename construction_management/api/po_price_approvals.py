@@ -23,8 +23,8 @@ def _lines(data):
 
 def _rate(value):
 	rate = flt(value)
-	if not math.isfinite(rate) or rate <= 0:
-		frappe.throw(_("Every controlled Purchase Order item must have a rate greater than zero."))
+	if not math.isfinite(rate) or rate < 0:
+		frappe.throw(_("A controlled Purchase Order rate cannot be negative."))
 	return rate
 
 
@@ -73,6 +73,8 @@ def prepare_rates(company, supplier, date, rows, previous=None, defer_po_only=Fa
 	for row in rows:
 		code = row.get("item_code")
 		proposed = _rate(row.get("rate"))
+		if proposed == 0:
+			continue  # Zero stays on this order line. The catalog buying price is left as it is.
 		if _po_only(code, kind):
 			continue
 		old = None
@@ -109,6 +111,8 @@ def _catalog_decrease_candidate(company, supplier, date, row, kind, previous=Non
 	if not code:
 		return None
 	proposed = _rate(row.get("rate"))
+	if proposed == 0:
+		return None
 	if defer_po_only and _po_only(code, kind):
 		return None
 	old = None
@@ -242,8 +246,8 @@ def validate_purchase_order(doc, method=None):
 	if previous and previous.get("custom_po_price_status") in {"Pending Accounts", "Pending CEO"} and not getattr(doc.flags, "lpo_workflow_transition", False):
 		frappe.throw(_("This Purchase Order is locked pending CEO price approval."), frappe.PermissionError)
 	for index, row in enumerate(doc.items):
-		if flt(row.rate) <= 0:
-			frappe.throw(_("Controlled Purchase Order rates must be positive. Use Procurement to request a new buying price."))
+		if flt(row.rate) < 0:
+			frappe.throw(_("A controlled Purchase Order rate cannot be negative."))
 		old = previous.items[index] if previous and index < len(previous.items) else None
 		if old and old.name == row.name and flt(old.rate) == flt(row.rate):
 			continue
@@ -259,8 +263,8 @@ def validate_purchase_order(doc, method=None):
 
 
 def before_submit_purchase_order(doc, method=None):
-	if cint(doc.get("controlled_procurement")) and any(flt(row.rate) <= 0 for row in doc.items):
-		frappe.throw(_("Every controlled Purchase Order item needs a positive rate."))
+	if cint(doc.get("controlled_procurement")) and any(flt(row.rate) < 0 for row in doc.items):
+		frappe.throw(_("A controlled Purchase Order rate cannot be negative."))
 
 
 def validate_purchase_order_item(doc, method=None):
@@ -280,8 +284,8 @@ def validate_purchase_order_item(doc, method=None):
 	previous = doc.get_doc_before_save() if not doc.is_new() else None
 	if previous and flt(previous.rate) == flt(doc.rate):
 		return
-	if flt(doc.rate) <= 0:
-		frappe.throw(_("Controlled Purchase Order rates must be positive."))
+	if flt(doc.rate) < 0:
+		frappe.throw(_("A controlled Purchase Order rate cannot be negative."))
 	active = _current(doc.item_code, po.supplier, po.company, po.transaction_date)
 	if active.get("rate") is None:
 		frappe.throw(_("A changed controlled buying rate requires CEO approval through Procurement."), frappe.PermissionError)

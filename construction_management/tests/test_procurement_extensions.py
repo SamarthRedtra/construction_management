@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import frappe
 from frappe.tests import UnitTestCase
 
 from construction_management.api import consumable_receipt, dpr_labour_cleanup, sales_invoice_write_off
@@ -99,3 +100,24 @@ class TestProcurementExtensions(UnitTestCase):
 		ineligible = sales_invoice_write_off.purchase_invoice_write_off_eligibility(doc)
 		self.assertFalse(ineligible["eligible"])
 		self.assertEqual(ineligible["reason"], "above_limit")
+
+
+class TestConsumableIssueFollowsReceipt(UnitTestCase):
+	@patch("erpnext.stock.stock_ledger.get_previous_sle", return_value={"qty_after_transaction": 6})
+	@patch("construction_management.api.bulk_material_issue.get_available_stock", return_value=0)
+	def test_issue_uses_the_receipt_balance_when_todays_bin_is_zero(self, current_bin, previous_sle):
+		from construction_management.api.bulk_material_issue import _validate_stock_availability
+
+		_validate_stock_availability("1133-SOBHA MAL", "BLACK WASH SAND", 6, "2026-07-03", "00:00:00")
+
+		current_bin.assert_not_called()
+		previous_sle.assert_called_once()
+		self.assertEqual(previous_sle.call_args.args[0]["posting_date"], "2026-07-03")
+		self.assertEqual(previous_sle.call_args.args[0]["posting_time"], "00:00:00")
+
+	@patch("erpnext.stock.stock_ledger.get_previous_sle", return_value={"qty_after_transaction": 1})
+	def test_issue_still_stops_when_the_receipt_balance_is_short(self, _previous_sle):
+		from construction_management.api.bulk_material_issue import _validate_stock_availability
+
+		with self.assertRaises(frappe.ValidationError):
+			_validate_stock_availability("1133-SOBHA MAL", "BLACK WASH SAND", 6, "2026-07-03", "00:00:00")
