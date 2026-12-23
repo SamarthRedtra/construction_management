@@ -25,6 +25,8 @@
 		.chip.Missed { background: #fee2e2; color: var(--bad); }
 		.ro { background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--line); }
 		.line { display: grid; grid-template-columns: 1fr 76px 72px 36px; gap: 6px; margin-bottom: 8px; align-items: center; }
+		.stock { display: grid; grid-template-columns: 1fr 88px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+		.stock .avail { font-size: 13px; color: var(--muted); }
 		.line.oh { grid-template-columns: 120px 1fr 90px 36px; }
 		.line .x { border: 0; background: none; font-size: 20px; color: var(--muted); cursor: pointer; }
 		.erp { font-size: 14px; color: var(--muted); padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
@@ -152,6 +154,42 @@
 			return el("div", {}, [el("label", { for: key, text: label }), area]);
 		}
 
+		function boqRow(item) {
+			const qty = el("input", {
+				type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "Done today",
+				value: item.qty || "", class: "b-qty", disabled: !report.can_edit,
+			});
+			const row = el("div", { class: "stock" }, [
+				el("div", {}, [
+					el("div", { text: item.label }),
+					el("div", { class: "avail", text: "Balance " + item.balance_qty + " " + (item.unit || "") }),
+				]),
+				qty,
+			]);
+			row.dataset.boq = item.boq_item;
+			row.dataset.search = (item.label || "").toLowerCase();
+			return row;
+		}
+
+		function warehouseRow(item, used) {
+			const qty = el("input", {
+				type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "Used",
+				value: used && used.qty ? used.qty : "", class: "w-qty", disabled: !report.can_edit,
+			});
+			const row = el("div", { class: "stock" }, [
+				el("div", {}, [
+					el("div", { text: item.item_name || item.item_code }),
+					el("div", { class: "avail", text: "Available " + item.available_qty + " " + (item.uom || "") }),
+				]),
+				qty,
+			]);
+			row.dataset.code = item.item_code || "";
+			row.dataset.name = item.item_name || item.item_code || "";
+			row.dataset.uom = item.uom || "";
+			row.dataset.search = ((item.item_name || "") + " " + (item.item_code || "")).toLowerCase();
+			return row;
+		}
+
 		function materialLine(line) {
 			const name = el("input", { list: "items", placeholder: "Material", value: line.item_name || "", class: "m-name" });
 			name.dataset.code = line.item_code || "";
@@ -227,13 +265,28 @@
 		function collect() {
 			const data = {};
 			for (const key of ["staff_on_site", "labour_worked", "subcontractor_workers"]) data[key] = $("#" + key).value;
-			for (const key of ["equipment_used", "work_done", "plan_for_tomorrow", "blockers", "needs_from_office"]) data[key] = $("#" + key).value;
-			data.materials = [...document.querySelectorAll("#materials .line")].map((row) => ({
-				item_name: row.querySelector(".m-name").value,
-				item_code: row.querySelector(".m-name").dataset.code || null,
-				qty: row.querySelector(".m-qty").value,
-				uom: row.querySelector(".m-uom").value,
-			}));
+			for (const key of ["equipment_used", "plan_for_tomorrow", "blockers", "needs_from_office"]) data[key] = $("#" + key).value;
+			if ($("#work_done")) data.work_done = $("#work_done").value;
+			if ($("#boq-work")) {
+				data.work_items = [...document.querySelectorAll("#boq-work .stock")].map((row) => ({
+					boq_item: row.dataset.boq,
+					qty: row.querySelector(".b-qty").value,
+				}));
+			}
+			data.materials = [
+				...[...document.querySelectorAll("#warehouse-stock .stock")].map((row) => ({
+					item_name: row.dataset.name,
+					item_code: row.dataset.code,
+					qty: row.querySelector(".w-qty").value,
+					uom: row.dataset.uom,
+				})),
+				...[...document.querySelectorAll("#materials .line")].map((row) => ({
+					item_name: row.querySelector(".m-name").value,
+					item_code: row.querySelector(".m-name").dataset.code || null,
+					qty: row.querySelector(".m-qty").value,
+					uom: row.querySelector(".m-uom").value,
+				})),
+			];
 			data.overheads = [...document.querySelectorAll("#overheads .line")].map((row) => ({
 				category: row.querySelector(".o-cat").value,
 				description: row.querySelector(".o-desc").value,
@@ -304,22 +357,49 @@
 				textField("equipment_used", "Equipment used", "e.g. 1 boom lift, 2 scaffolding sets", 2),
 			]));
 
+			const boqItems = report.boq_items || [];
+			const boqList = el("div", { id: "boq-work" }, boqItems.map(boqRow));
+			const boqFilter = el("input", { id: "boq-filter", type: "search", placeholder: "Find a BOQ item" });
+			boqFilter.addEventListener("input", () => {
+				const query = boqFilter.value.trim().toLowerCase();
+				for (const row of boqList.querySelectorAll(".stock")) row.hidden = Boolean(query) && !row.dataset.search.includes(query);
+			});
 			app.append(el("div", { class: "card" }, [
 				el("h2", { text: "Work done" }),
-				textField("work_done", "Work done today *", "Areas, floors, activities and quantities completed today", 4),
+				boqItems.length
+					? el("div", { class: "hint", text: "Enter today's completed quantity for each BOQ item worked on." })
+					: null,
+				boqItems.length > 8 ? boqFilter : null,
+				boqItems.length ? boqList : textField("work_done", "Work done today *", "Areas, floors, activities and quantities completed today", 4),
 				textField("plan_for_tomorrow", "Plan for tomorrow", "", 2),
 			]));
 
 			const erp = report.materials.filter((m) => m.source === "Issued in ERP");
 			const site = report.materials.filter((m) => m.source !== "Issued in ERP");
-			const materials = el("div", { id: "materials" }, site.map(materialLine));
+			const warehouseItems = report.warehouse_items || [];
+			const warehouseCodes = new Set(warehouseItems.map((item) => item.item_code));
+			const usedByCode = {};
+			for (const line of site) if (line.item_code) usedByCode[line.item_code] = line;
+			const extra = site.filter((line) => !line.item_code || !warehouseCodes.has(line.item_code));
+			const materials = el("div", { id: "materials" }, extra.map(materialLine));
+			const stock = el("div", { id: "warehouse-stock" }, warehouseItems.map((item) => warehouseRow(item, usedByCode[item.item_code])));
+			const filter = el("input", { id: "stock-filter", type: "search", placeholder: "Find a material" });
+			filter.addEventListener("input", () => {
+				const query = filter.value.trim().toLowerCase();
+				for (const row of stock.querySelectorAll(".stock")) row.hidden = Boolean(query) && !row.dataset.search.includes(query);
+			});
 			app.append(el("div", { class: "card" }, [
 				el("h2", { text: "Material consumed" }),
 				erp.length ? el("div", {}, [
 					el("div", { class: "muted", text: "Issued in the ERP today" }),
 					...erp.map((m) => el("div", { class: "erp" }, [el("span", { text: m.item_name || m.item_code }), el("span", { text: m.qty + " " + (m.uom || "") })])),
-					el("label", { text: "Other material used on site" }),
-				]) : el("div", { class: "hint", text: "No material issue in the ERP today. Add what was used on site." }),
+				]) : null,
+				report.warehouse
+					? el("div", { class: "hint", text: warehouseItems.length ? "Items in " + report.warehouse + " on this date. Enter the quantity used." : "No material was in " + report.warehouse + " on this date." })
+					: el("div", { class: "hint", text: "This project has no warehouse. Add the material used." }),
+				warehouseItems.length ? filter : null,
+				stock,
+				el("label", { text: "Other material used on site" }),
 				materials,
 				report.can_edit ? el("button", { class: "add", type: "button", text: "+ Add material", onclick: () => materials.append(materialLine({})) }) : null,
 			]));

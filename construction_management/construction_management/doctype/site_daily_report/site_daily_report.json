@@ -20,6 +20,7 @@
   "subcontractor_workers",
   "equipment_used",
   "work_section",
+  "work_items",
   "work_done",
   "plan_for_tomorrow",
   "materials_section",
@@ -156,6 +157,12 @@
    "fieldname": "work_section",
    "fieldtype": "Section Break",
    "label": "Work Done"
+  },
+  {
+   "fieldname": "work_items",
+   "fieldtype": "Table",
+   "label": "BOQ Work Today",
+   "options": "Site Daily Report Work"
   },
   {
    "fieldname": "work_done",

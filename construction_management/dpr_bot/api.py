@@ -103,6 +103,8 @@ def _payload(report) -> dict:
 			}
 			for m in report.materials
 		],
+		**warehouse_materials(report.project, report.report_date),
+		**project_boq_work(report),
 		"overheads": [
 			{"category": o.category, "description": o.description, "amount": flt(o.amount)} for o in report.overheads
 		],
@@ -140,6 +142,9 @@ def _apply(report, data: dict) -> None:
 	for field in TEXT_FIELDS:
 		if field in data:
 			report.set(field, (data.get(field) or "").strip())
+
+	if "work_items" in data:
+		_apply_work_items(report, data.get("work_items") or [])
 
 	if "materials" in data:
 		# ERP issues stay as they are; the site's own lines are replaced
@@ -239,7 +244,10 @@ def submit_site_report(name: str, data=None) -> dict:
 	missing = []
 	if report.labour_worked is None or report.labour_worked == "":
 		missing.append(_("Labour worked"))
-	if not (report.work_done or "").strip():
+	if project_boq_work(report)["boq_items"]:
+		if not report.get("work_items"):
+			missing.append(_("Today's quantity for a BOQ item"))
+	elif not (report.work_done or "").strip():
 		missing.append(_("Work done today"))
 	if missing:
 		frappe.throw(_("Please fill: {0}").format(", ".join(missing)))
@@ -331,6 +339,97 @@ def site_photo(name: str, file: str) -> None:
 			"display_content_as": "inline",
 		}
 	)
+
+
+def project_boq_work(report) -> dict:
+	"""BOQ lines for the project, with any quantity already saved on this report."""
+	saved = {row.boq_item: flt(row.qty) for row in (report.get("work_items") or []) if row.boq_item}
+	rows = frappe.get_all(
+		"BOQ Item",
+		filters={"project": report.project},
+		fields=["name", "label", "description", "unit", "balance_qty"],
+		order_by="label asc, name asc",
+	)
+	return {
+		"boq_items": [
+			{
+				"boq_item": row.name,
+				"label": _boq_label(row),
+				"unit": row.unit or "",
+				"balance_qty": flt(row.balance_qty),
+				"qty": saved.get(row.name) or None,
+			}
+			for row in rows
+		],
+		"work_items": [
+			{"boq_item": row.boq_item, "label": row.label, "qty": flt(row.qty), "unit": row.unit}
+			for row in (report.get("work_items") or [])
+		],
+	}
+
+
+def _boq_label(row) -> str:
+	label = (row.label or "").strip()
+	if label:
+		return label
+	return frappe.utils.strip_html(row.description or "").strip() or row.name
+
+
+def _apply_work_items(report, lines: list) -> None:
+	allowed = {
+		row.name: row
+		for row in frappe.get_all(
+			"BOQ Item",
+			filters={"project": report.project},
+			fields=["name", "label", "description", "unit"],
+		)
+	}
+	saved = []
+	for line in lines:
+		boq_item = line.get("boq_item")
+		qty = flt(line.get("qty"))
+		item = allowed.get(boq_item)
+		if not item or qty <= 0:
+			continue
+		saved.append({"boq_item": boq_item, "label": _boq_label(item), "qty": qty, "unit": item.unit or ""})
+	had_lines = bool(report.get("work_items"))
+	report.set("work_items", saved)
+	if saved:
+		report.work_done = "\n".join(
+			f"{row['label']}: {flt(row['qty'])} {row['unit']}".strip() for row in saved
+		)
+	elif had_lines:
+		report.work_done = ""
+
+
+def warehouse_materials(project: str, report_date=None) -> dict:
+	"""Items the project warehouse currently holds, so the site report can select them."""
+	warehouse = frappe.db.get_value("Project", project, "site_location") if project else None
+	if not warehouse:
+		return {"warehouse": "", "warehouse_items": []}
+	rows = frappe.db.sql(
+		"""
+		select b.item_code, i.item_name, i.stock_uom, b.actual_qty
+		from `tabBin` b
+		left join `tabItem` i on i.name = b.item_code
+		where b.warehouse = %s and b.actual_qty > 0
+		order by coalesce(i.item_name, b.item_code)
+		""",
+		warehouse,
+		as_dict=True,
+	)
+	return {
+		"warehouse": warehouse,
+		"warehouse_items": [
+			{
+				"item_code": row.item_code,
+				"item_name": row.item_name or row.item_code,
+				"uom": row.stock_uom or "",
+				"available_qty": flt(row.actual_qty),
+			}
+			for row in rows
+		],
+	}
 
 
 @frappe.whitelist()
