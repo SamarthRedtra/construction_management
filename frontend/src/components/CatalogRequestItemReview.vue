@@ -29,6 +29,13 @@ function proposed(field) {
 	if (props.row.action === "Disable") return display(props.current?.[field])
 	return display(props.row[field])
 }
+
+const yesNo = (value) => (Number(value) ? "Yes" : "No")
+
+function proposedStock() {
+	if (["Change Item Group", "Link Supplier", "Disable"].includes(props.row.action)) return props.current ? yesNo(props.current.maintain_stock) : "—"
+	return yesNo(props.row.maintain_stock)
+}
 </script>
 
 <template>
@@ -42,6 +49,7 @@ function proposed(field) {
 			<tr><th>Stock UOM</th><td>{{ display(current?.stock_uom) }}</td><td>{{ proposed('stock_uom') }}</td></tr>
 			<tr><th>Supplier(s)</th><td>{{ display(current?.suppliers) }}</td><td>{{ row.action === 'Change Item Group' || row.action === 'Disable' ? 'No change' : display(row.supplier) }}</td></tr>
 			<tr><th>Buying Rate (Standard Buying)</th><td>{{ current ? money(current.rate) : 'New item' }}</td><td>{{ proposedRate() }}</td></tr>
+			<tr v-if="row.item_type === 'Asset'"><th>Maintain Stock</th><td>{{ current ? yesNo(current.maintain_stock) : "—" }}</td><td>{{ proposedStock() }}</td></tr>
 			<tr v-if="row.item_type === 'Asset' || current?.asset_category"><th>Asset Category</th><td>{{ display(current?.asset_category) }}</td><td>{{ proposed('asset_category') }}</td></tr>
 			<tr v-if="row.item_type === 'Service' || current?.expense_account"><th>Service Expense Account</th><td>{{ display(current?.expense_account) }}</td><td>{{ proposed('expense_account') }}</td></tr>
 			<tr v-if="row.action === 'Disable'"><th>Availability</th><td>Enabled</td><td>Disabled after CEO approval</td></tr>

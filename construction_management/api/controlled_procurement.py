@@ -133,6 +133,15 @@ def _is_multi_site_receipt(items) -> bool:
 	return len(_warehouse_projects_for_receipt_rows(items)) >= 2
 
 
+def _holds_stock(item) -> bool:
+	"""Stockable, Consumable, or an Asset the user chose to maintain in stock (then it is not a fixed asset)."""
+	if not cint(item.is_stock_item):
+		return False
+	return item.controlled_item_type in STOCK_TYPES or (
+		item.controlled_item_type == ASSET and not cint(item.is_fixed_asset)
+	)
+
+
 def _catalog_item(item_code: str) -> dict:
 	item = frappe.db.get_value(
 		"Item", item_code,
@@ -466,7 +475,10 @@ def _catalog_query(
 		conditions.append("item.is_stock_item = %(is_stock_item)s")
 		params["is_stock_item"] = 1 if maintain_stock == "yes" else 0
 	if stock_status or cint(stock_only):
-		conditions.append("item.controlled_item_type IN ('Stockable', 'Consumable')")
+		conditions.append(
+			"(item.controlled_item_type IN ('Stockable', 'Consumable') OR "
+			"(item.controlled_item_type = 'Asset' AND item.is_stock_item = 1 AND item.is_fixed_asset = 0))"
+		)
 	if stock_status:
 		conditions.append("COALESCE(stock.actual_qty, 0) > 0" if stock_status == "in_stock" else "COALESCE(stock.actual_qty, 0) <= 0")
 	if supplier:
@@ -588,14 +600,14 @@ def get_catalog_item_by_name(item_name: str) -> dict:
 			"controlled_procurement_catalog": 1,
 			"is_purchase_item": 1,
 		},
-		["name", "item_name", "item_group", "stock_uom", "controlled_item_type"],
+		["name", "item_name", "item_group", "stock_uom", "controlled_item_type", "is_stock_item"],
 		as_dict=True,
 	)
 	if not item:
 		# Case-insensitive match for typed descriptions.
 		item = frappe.db.sql(
 			"""
-			SELECT name, item_name, item_group, stock_uom, controlled_item_type
+			SELECT name, item_name, item_group, stock_uom, controlled_item_type, is_stock_item
 			FROM `tabItem`
 			WHERE LOWER(item_name) = LOWER(%s)
 				AND IFNULL(disabled, 0) = 0
@@ -617,7 +629,13 @@ def get_catalog_item_by_name(item_name: str) -> dict:
 		"item_group": item.item_group,
 		"stock_uom": item.stock_uom,
 		"item_type": item.controlled_item_type,
+		"maintain_stock": _asset_maintains_stock(item),
 	}
+
+
+def _asset_maintains_stock(item) -> int:
+	"""The form's "Maintain stock?" tick box: only Asset items have the choice."""
+	return cint(item.get("controlled_item_type") == ASSET and cint(item.get("is_stock_item")))
 
 
 def _catalog_stock_totals(item_codes: list[str], company: str) -> dict[str, float]:
@@ -1806,8 +1824,8 @@ def create_material_transfer(data: str | dict) -> dict:
 	_set_transfer_posting(doc, data.get("posting_date") or today(), data.get("posting_time"))
 	for row_data in items:
 		item = _catalog_item(row_data.get("item_code"))
-		if item.controlled_item_type not in STOCK_TYPES or not cint(item.is_stock_item):
-			frappe.throw(_("Only controlled Stockable or Consumable items can be transferred."))
+		if not _holds_stock(item):
+			frappe.throw(_("Only controlled items that maintain stock can be transferred."))
 		_append_item(doc, {**row_data, "source_warehouse": source, "target_warehouse": target}, {}, warehouses=True)
 	doc.flags.controlled_procurement_api = True
 	doc.insert()
@@ -1908,8 +1926,8 @@ def get_transfer_stock_preview(source_warehouse: str, item_codes: str | list[str
 	codes = list(dict.fromkeys(item_codes))
 	for code in codes:
 		item = _catalog_item(code)
-		if item.controlled_item_type not in STOCK_TYPES or not cint(item.is_stock_item):
-			frappe.throw(_("Only controlled Stockable or Consumable items can be transferred."))
+		if not _holds_stock(item):
+			frappe.throw(_("Only controlled items that maintain stock can be transferred."))
 	balances = dict.fromkeys(codes, 0.0)
 	if codes:
 		for row in frappe.get_all("Bin", filters={"warehouse": source_warehouse, "item_code": ["in", codes]}, fields=["item_code", "actual_qty"]):
@@ -1934,8 +1952,8 @@ def update_material_transfer(name: str, data: str | dict) -> dict:
 	doc.set("items", [])
 	for row in items:
 		item = _catalog_item(row.get("item_code"))
-		if item.controlled_item_type not in STOCK_TYPES or not cint(item.is_stock_item):
-			frappe.throw(_("Only controlled Stockable or Consumable items can be transferred."))
+		if not _holds_stock(item):
+			frappe.throw(_("Only controlled items that maintain stock can be transferred."))
 		_append_item(doc, {**row, "source_warehouse": source, "target_warehouse": target}, {}, warehouses=True)
 	doc.flags.controlled_procurement_api = True
 	doc.save()
@@ -2908,6 +2926,45 @@ def _catalog_uom(value: str) -> str:
 	frappe.throw(_("Stock UOM {0} does not exist.").format(value))
 
 
+def _catalog_maintain_stock(item_code: str | None, requested) -> int:
+	"""Validated "Maintain stock?" choice for an Asset row.
+
+	``requested`` None means nobody was asked (imports, supplier links): a new item gets 0 and an
+	existing one keeps what it has, unless it is being changed from Stockable/Consumable. ERPNext allows either a fixed asset or a stock item, never both.
+	"""
+	item = item_code and frappe.db.get_value(
+		"Item", item_code, ["name", "controlled_item_type", "is_stock_item"], as_dict=True
+	)
+	if not item:
+		return cint(requested)
+	has_ledger = frappe.db.exists("Stock Ledger Entry", {"item_code": item.name, "is_cancelled": 0})
+	if requested is None:
+		return cint(bool(has_ledger) or (cint(item.is_stock_item) and item.controlled_item_type not in STOCK_TYPES))
+	requested = cint(requested)
+	if has_ledger and not requested:
+		frappe.throw(
+			_(
+				"Item {0} already has stock transactions, so Maintain stock cannot be turned off. "
+				"Create a new item for the fixed asset instead."
+			).format(item.name)
+		)
+	if requested and frappe.db.exists("Asset", {"item_code": item.name, "docstatus": ["<", 2]}):
+		frappe.throw(
+			_("Item {0} already has Asset records, so it cannot maintain stock. Create a new item for stock instead.").format(
+				item.name
+			)
+		)
+	if requested != cint(item.is_stock_item):
+		linked = frappe.get_doc("Item", item.name)._get_linked_submitted_documents(["is_stock_item"])
+		if linked:
+			frappe.throw(
+				_("Item {0} is used in {1} {2}, so Maintain stock cannot be changed. Create a new item instead.").format(
+					item.name, _(linked.doctype), linked.docname
+				)
+			)
+	return requested
+
+
 def _catalog_request_row(data: dict, company: str, supplier_link_only: bool = False, allow_uom_edit: bool = False) -> dict:
 	item_type = data.get("item_type") or STOCKABLE
 	if item_type not in STOCK_TYPES | {ASSET, SERVICE}:
@@ -2927,8 +2984,6 @@ def _catalog_request_row(data: dict, company: str, supplier_link_only: bool = Fa
 	)
 	asset_category = data.get("asset_category") or company_rules.controlled_asset_category
 	expense_account = data.get("expense_account") or company_rules.controlled_service_expense_account
-	if item_type == ASSET and not asset_category:
-		frappe.throw(_("Configure or select an Asset Category for Asset items."))
 	if item_type == ASSET and asset_category and not frappe.db.exists("Asset Category", asset_category):
 		frappe.throw(_("Asset Category {0} does not exist.").format(data["asset_category"]))
 	if item_type == SERVICE and not expense_account:
@@ -2950,6 +3005,14 @@ def _catalog_request_row(data: dict, company: str, supplier_link_only: bool = Fa
 		existing_type = frappe.db.get_value("Item", existing, "controlled_item_type")
 		if item_type != (existing_type or STOCKABLE):
 			validate_catalog_item_type_change(existing, item_type, existing_type)
+	maintain_stock = 0
+	if item_type == ASSET:
+		# Linking a supplier never changes the choice.
+		maintain_stock = _catalog_maintain_stock(existing, None if supplier_link_only else data.get("maintain_stock"))
+		if maintain_stock:
+			asset_category = ""  # only fixed assets have one
+		elif not asset_category:
+			frappe.throw(_("Configure or select an Asset Category for Asset items."))
 	if existing:
 		existing_meta = frappe.db.get_value(
 			"Item",
@@ -2987,6 +3050,7 @@ def _catalog_request_row(data: dict, company: str, supplier_link_only: bool = Fa
 		"item_type": item_type,
 		"stock_uom": stock_uom,
 		"asset_category": (asset_category or "") if item_type == ASSET else "",
+		"maintain_stock": maintain_stock,
 		"expense_account": expense_account or "",
 		"supplier": supplier,
 		"rate": rate,
@@ -3195,8 +3259,10 @@ def get_catalog_item_edit_form(item_code: str) -> dict:
 	item = _catalog_item(item_code)
 	if frappe.db.get_value("Item", item.name, "disabled"):
 		frappe.throw(_("Disabled catalogue items cannot be edited."))
-	fields = ["name", "item_name", "item_group", "stock_uom", "controlled_item_type", "asset_category"]
+	fields = ["name", "item_name", "item_group", "stock_uom", "controlled_item_type", "asset_category", "is_stock_item"]
 	values = frappe.db.get_value("Item", item.name, fields, as_dict=True)
+	values.item_type = values.controlled_item_type  # the name the edit form uses
+	values.maintain_stock = _asset_maintains_stock(values)
 	values.expense_account = _item_expense_account(item.name, _active_company())
 	supplier = frappe.db.get_value("Item Supplier", {"parent": item.name, "parenttype": "Item"}, "supplier") or ""
 	values.supplier = supplier
@@ -3238,7 +3304,8 @@ def create_catalog_item_edit_request(data: str | dict) -> dict:
 	new_type = payload.get("item_type") or current.controlled_item_type
 	validate_catalog_item_type_change(item.name, new_type, current.controlled_item_type)
 	asset_category = ""
-	if new_type == ASSET:
+	maintain_stock = _catalog_maintain_stock(item.name, payload.get("maintain_stock")) if new_type == ASSET else 0
+	if new_type == ASSET and not maintain_stock:
 		asset_category = (payload.get("asset_category") or current.asset_category or "").strip()
 		if not asset_category:
 			company_rules = frappe.db.get_value(
@@ -3254,6 +3321,7 @@ def create_catalog_item_edit_request(data: str | dict) -> dict:
 		"item_type": new_type,
 		"stock_uom": payload.get("stock_uom") or current.stock_uom,
 		"asset_category": asset_category,
+		"maintain_stock": maintain_stock,
 		"expense_account": payload.get("expense_account") or current.expense_account,
 		"supplier": supplier,
 		# Price changes go through Propose price / Price requests, never Item Edit.
@@ -3502,7 +3570,8 @@ def _catalog_review_values(doc) -> dict:
 			"Asset" if item.get("is_fixed_asset") else "Stockable" if item.get("is_stock_item") else "Service")
 		review[row.name] = {"item_name": item.item_name, "item_group": item.item_group,
 			"item_type": current_type, "stock_uom": item.stock_uom,
-			"asset_category": item.asset_category or "", "expense_account": defaults.get(code) or "",
+			"asset_category": item.asset_category or "", "maintain_stock": cint(item.get("is_stock_item")),
+			"expense_account": defaults.get(code) or "",
 			"suppliers": suppliers.get(code, []), "rate": rate}
 	return review
 
@@ -3630,7 +3699,7 @@ def _clear_catalog_approval_email(doc) -> None:
 
 CATALOG_CORRECTION_FIELDS = (
 	"item_name", "item_group", "item_type", "stock_uom", "supplier", "rate",
-	"asset_category", "expense_account",
+	"asset_category", "expense_account", "maintain_stock",
 )
 
 
@@ -3705,19 +3774,19 @@ def _materialize_catalog_request(doc) -> None:
 		frappe.flags.controlled_catalog_price_source = previous_source
 
 
-def _catalog_item_stock_flags(item_code, item_type, asset_category=None) -> dict:
+def _catalog_item_stock_flags(item_code, item_type, asset_category=None, maintain_stock=0) -> dict:
 	"""ERPNext stock flags for a catalog type.
 
+	An Asset is a fixed asset unless the requester ticked Maintain stock.
 	An Asset row stays a stock item when stock ledger entries already exist.
 	Flipping is_fixed_asset on would be rejected by Item.validate_fixed_asset.
 	"""
 	if item_type in STOCK_TYPES:
 		return {"is_stock_item": 1, "is_fixed_asset": 0, "asset_category": None}
 	if item_type == ASSET:
-		has_ledger = bool(item_code) and frappe.db.exists(
-			"Stock Ledger Entry", {"item_code": item_code, "is_cancelled": 0}
-		)
-		if has_ledger:
+		if cint(maintain_stock) or (
+			item_code and frappe.db.exists("Stock Ledger Entry", {"item_code": item_code, "is_cancelled": 0})
+		):
 			return {"is_stock_item": 1, "is_fixed_asset": 0, "asset_category": None}
 		return {"is_stock_item": 0, "is_fixed_asset": 1, "asset_category": asset_category or None}
 	return {"is_stock_item": 0, "is_fixed_asset": 0, "asset_category": None}
@@ -3762,7 +3831,8 @@ def _materialize_catalog_request_items(doc) -> None:
 			"controlled_catalog_version": doc.name,
 		})
 		item.update(_catalog_item_stock_flags(
-			None if item.is_new() else item.name, row.item_type, row.asset_category
+			None if item.is_new() else item.name, row.item_type, row.asset_category,
+			getattr(row, "maintain_stock", 0),
 		))
 		if row.item_type not in STOCK_TYPES and row.item_type != ASSET:
 			# Service items stay company-agnostic; expense account lives in Item Defaults per company.
@@ -3874,6 +3944,11 @@ def _adopt_catalog_item(doc, row) -> None:
 		"controlled_catalog_source": "Workbook Import" if doc.source == "Workbook Import" else "Manual Request",
 		"controlled_catalog_version": doc.name,
 	})
+	if row.item_type == ASSET:
+		flags = _catalog_item_stock_flags(item.name, ASSET, row.asset_category, row.get("maintain_stock"))
+		# An item that already matches the approved choice keeps its own Asset Category.
+		if any(cint(item.get(field)) != flags[field] for field in ("is_stock_item", "is_fixed_asset")):
+			item.update(flags)
 	item.flags.controlled_procurement_api = True
 	item.save(ignore_permissions=True)
 
@@ -3908,8 +3983,8 @@ def record_opening_stock(data: str | dict) -> dict:
 	for row in rows:
 		item = _catalog_item(row.get("item_code"))
 		warehouse = row.get("warehouse")
-		if item.controlled_item_type not in STOCK_TYPES or not cint(item.is_stock_item):
-			frappe.throw(_("Opening stock accepts Stockable or Consumable catalog items only."))
+		if not _holds_stock(item):
+			frappe.throw(_("Opening stock accepts only catalog items that maintain stock."))
 		_validate_company_links(company, warehouse=warehouse)
 		if not warehouse or flt(row.get("qty")) < 0 or flt(row.get("valuation_rate")) < 0:
 			frappe.throw(_("Warehouse, quantity, and valuation rate must be non-negative."))
@@ -4076,8 +4151,8 @@ def validate_transaction(doc, method=None) -> None:
 		_set_row_type(row, item)
 		if doc.doctype == "Purchase Order" and item.controlled_item_type == SERVICE:
 			_ensure_service_item_default_for_company(item.name, doc.company)
-		if doc.doctype == "Stock Entry" and (item.controlled_item_type not in STOCK_TYPES or not cint(item.is_stock_item)):
-			frappe.throw(_("Material Transfer accepts Stockable or Consumable controlled items only."))
+		if doc.doctype == "Stock Entry" and not _holds_stock(item):
+			frappe.throw(_("Material Transfer accepts only controlled items that maintain stock."))
 		if transfer:
 			if row.s_warehouse != doc.from_warehouse or row.t_warehouse != doc.to_warehouse:
 				frappe.throw(_("Every transfer item must use the header From and To warehouses."))

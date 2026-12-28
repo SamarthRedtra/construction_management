@@ -39,7 +39,7 @@ class TestProcurementRevisions(UnitTestCase):
 	@patch("construction_management.api.controlled_procurement._catalog_item")
 	def test_transfer_stock_preview_rejects_nonstock_item(self, catalog_item, exists, company, require):
 		catalog_item.return_value = frappe._dict(controlled_item_type="Service", is_stock_item=0)
-		with self.assertRaisesRegex(frappe.ValidationError, "Stockable"):
+		with self.assertRaisesRegex(frappe.ValidationError, "maintain stock"):
 			procurement.get_transfer_stock_preview("Stores - MRG", ["SERVICE-1"])
 
 	def test_insights_include_every_procurement_workspace_role(self):

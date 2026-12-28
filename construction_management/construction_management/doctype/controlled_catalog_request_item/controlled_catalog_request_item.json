@@ -4,7 +4,7 @@
  "doctype": "DocType",
  "editable_grid": 1,
  "engine": "InnoDB",
- "field_order": ["item_code", "item_name", "item_group", "item_type", "stock_uom", "asset_category", "expense_account", "supplier", "rate", "action", "target_modified", "result_item"],
+ "field_order": ["item_code", "item_name", "item_group", "item_type", "stock_uom", "asset_category", "maintain_stock", "expense_account", "supplier", "rate", "action", "target_modified", "result_item"],
  "fields": [
   {"fieldname":"item_code","fieldtype":"Data","label":"Item Code","in_list_view":1},
   {"fieldname":"item_name","fieldtype":"Data","label":"Description","reqd":1,"in_list_view":1},
@@ -12,6 +12,7 @@
   {"fieldname":"item_type","fieldtype":"Select","label":"Item Type","options":"Stockable\nConsumable\nAsset\nService","reqd":1,"in_list_view":1},
   {"fieldname":"stock_uom","fieldtype":"Link","label":"Stock UOM","options":"UOM","default":"Nos","reqd":1,"in_list_view":1},
   {"fieldname":"asset_category","fieldtype":"Link","label":"Asset Category","options":"Asset Category"},
+  {"fieldname":"maintain_stock","fieldtype":"Check","label":"Maintain Stock (Asset items)","default":"0","description":"Off: fixed asset. On: counted in the warehouse, without an Asset record or depreciation."},
   {"fieldname":"expense_account","fieldtype":"Link","label":"Expense Account","options":"Account"},
   {"fieldname":"supplier","fieldtype":"Link","label":"Supplier","options":"Supplier"},
   {"fieldname":"rate","fieldtype":"Currency","label":"Buying Rate"},

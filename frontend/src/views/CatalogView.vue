@@ -7,6 +7,7 @@ import { debounce, session } from "@/utils"
 import CatalogTabs from "@/components/CatalogTabs.vue"
 import CatalogOriginChoice from "@/components/CatalogOriginChoice.vue"
 import LinkSelect from "@/components/LinkSelect.vue"
+import MaintainStockField from "@/components/MaintainStockField.vue"
 import Modal from "@/components/Modal.vue"
 import PageHeader from "@/components/PageHeader.vue"
 import PaginationBar from "@/components/PaginationBar.vue"
@@ -53,17 +54,17 @@ const groupChangeSaving = ref(false)
 const groupChangeForm = reactive({ company: ctx.value.default_company || "", item_group: "" })
 const editingItem = ref(false)
 const itemEditSaving = ref(false)
-const itemEditForm = reactive({ company: ctx.value.default_company || "", item_code: "", item_name: "", item_group: "", item_type: "Stockable", stock_uom: "Nos", supplier: "", rate: 0, asset_category: "", expense_account: "" })
+const itemEditForm = reactive({ company: ctx.value.default_company || "", item_code: "", item_name: "", item_group: "", item_type: "Stockable", stock_uom: "Nos", supplier: "", rate: 0, asset_category: "", maintain_stock: 0, expense_account: "" })
 watch(() => itemEditForm.item_type, (type) => {
-	if (type !== "Asset") itemEditForm.asset_category = ""
+	if (type !== "Asset") Object.assign(itemEditForm, { asset_category: "", maintain_stock: 0 })
 	if (type !== "Service") itemEditForm.expense_account = ""
 })
+const emptyItem = { item_type: "Stockable", item_name: "", item_code: "", item_group: "", stock_uom: "Nos", supplier: "", rate: 0, asset_category: "", maintain_stock: 0, expense_account: "" }
+const itemForm = reactive({ company: ctx.value.default_company || "", ...emptyItem })
 watch(() => itemForm.item_type, (type) => {
-	if (type !== "Asset") itemForm.asset_category = ""
+	if (type !== "Asset") Object.assign(itemForm, { asset_category: "", maintain_stock: 0 })
 	if (type !== "Service") itemForm.expense_account = ""
 })
-const emptyItem = { item_type: "Stockable", item_name: "", item_code: "", item_group: "", stock_uom: "Nos", supplier: "", rate: 0, asset_category: "", expense_account: "" }
-const itemForm = reactive({ company: ctx.value.default_company || "", ...emptyItem })
 const existingCatalogMatch = ref(null)
 const accountOrigin = ref(false)
 const disableItem = ref(null)
@@ -98,6 +99,7 @@ async function onCreateDescriptionBlur() {
 		itemForm.item_group = result.item_group || itemForm.item_group
 		itemForm.stock_uom = result.stock_uom || itemForm.stock_uom
 		if (result.item_type) itemForm.item_type = result.item_type
+		itemForm.maintain_stock = result.maintain_stock || 0
 	} catch (error) {
 		existingCatalogMatch.value = null
 		toastError(error)
@@ -451,7 +453,7 @@ onMounted(() => {
 					<td>{{ item.item_group }}</td>
 					<td><span class="cp-pill info">{{ item.controlled_item_type }}</span></td>
 					<td><span :class="['cp-pill', item.is_stock_item ? 'success' : 'warning']">{{ item.is_stock_item ? "Yes" : "No" }}</span></td>
-					<td class="num"><button v-if="['Stockable', 'Consumable'].includes(item.controlled_item_type)" class="cp-link" @click="showStock(item)">{{ item.actual_qty }}</button><span v-else>—</span></td>
+					<td class="num"><button v-if="['Stockable', 'Consumable'].includes(item.controlled_item_type) || (item.controlled_item_type === 'Asset' && item.is_stock_item)" class="cp-link" @click="showStock(item)">{{ item.actual_qty }}</button><span v-else>—</span></td>
 					<td><span class="cp-muted">{{ item.controlled_catalog_source || "—" }}</span></td>
 					<td>{{ item.stock_uom }}</td>
 					<td><a class="cp-btn sm" :href="itemDeskUrl(item.name)" target="_blank" rel="noopener">Open in Desk ↗</a><button v-if="ctx.can_manage_catalog" class="cp-btn sm" @click="openItemEdit(item)">Edit request</button><button v-if="ctx.can_request_price_change" class="cp-btn sm" @click="openPriceRequest(item)">Request price change</button><button v-if="ctx.can_disable_catalog" class="cp-btn sm" @click="openDisable(item)">Disable</button></td>
@@ -517,7 +519,8 @@ onMounted(() => {
 				<LinkSelect v-model="itemForm.stock_uom" doctype="UOM" label="Stock UOM" :required="true" :disabled="!!existingCatalogMatch" />
 				<LinkSelect v-model="itemForm.supplier" doctype="Supplier" label="Supplier" :required="true" />
 				<label class="cp-field"><span>Buying rate</span><input v-model.number="itemForm.rate" type="number" min="0" step="any" class="cp-input" /><small class="cp-hint">A positive rate is saved with the item.</small></label>
-				<LinkSelect v-if="itemForm.item_type === 'Asset'" v-model="itemForm.asset_category" doctype="Asset Category" label="Asset category" placeholder="Company default" />
+				<MaintainStockField v-if="itemForm.item_type === 'Asset'" v-model="itemForm.maintain_stock" />
+				<LinkSelect v-if="itemForm.item_type === 'Asset' && !itemForm.maintain_stock" v-model="itemForm.asset_category" doctype="Asset Category" label="Asset category" placeholder="Company default" />
 				<LinkSelect v-if="itemForm.item_type === 'Service'" v-model="itemForm.expense_account" doctype="Account" label="Service expense account" placeholder="Company default" :filters="{ company: itemForm.company, is_group: 0 }" />
 			</div>
 			<p v-if="existingCatalogMatch" class="cp-hint">Item already exists in the catalog ({{ existingCatalogMatch.item_code }}) — Stock UOM is locked to {{ existingCatalogMatch.stock_uom }}.</p>
@@ -541,7 +544,8 @@ onMounted(() => {
 				<LinkSelect v-model="itemEditForm.stock_uom" doctype="UOM" label="Stock UOM" :required="true" />
 				<LinkSelect v-model="itemEditForm.supplier" doctype="Supplier" label="Supplier" :required="true" />
 				<label class="cp-field"><span>Buying rate</span><input :value="itemEditForm.rate" type="number" class="cp-input" disabled /><small class="cp-hint">Price changes use Propose price / Price requests, not Item Edit.</small></label>
-				<LinkSelect v-if="itemEditForm.item_type === 'Asset'" v-model="itemEditForm.asset_category" doctype="Asset Category" label="Asset category" />
+				<MaintainStockField v-if="itemEditForm.item_type === 'Asset'" v-model="itemEditForm.maintain_stock" />
+				<LinkSelect v-if="itemEditForm.item_type === 'Asset' && !itemEditForm.maintain_stock" v-model="itemEditForm.asset_category" doctype="Asset Category" label="Asset category" />
 				<LinkSelect v-if="itemEditForm.item_type === 'Service'" v-model="itemEditForm.expense_account" doctype="Account" label="Service expense account" :filters="{ company: itemEditForm.company, is_group: 0 }" />
 			</div>
 		</form>
