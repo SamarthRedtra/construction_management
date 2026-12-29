@@ -34,6 +34,12 @@ def get_employee(key: str) -> AIEmployee:
 	return found
 
 
+def raven_default_bots() -> list[str]:
+	"""Raven Users of the enabled AI employees: every Raven user sees them in the sidebar (Raven hook)."""
+	bots = [e.bot_name() for e in get_employees().values() if e.enabled()]
+	return frappe.get_all("Raven Bot", filters={"name": ["in", bots or [""]], "raven_user": ["is", "set"]}, pluck="raven_user")
+
+
 def tick_all() -> None:
 	"""Scheduler (every 5 minutes): let every enabled AI employee do its work."""
 	now = now_datetime()

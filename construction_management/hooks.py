@@ -210,6 +210,9 @@ ai_employees = [
 	"construction_management.dpr_bot.employee.DPRAssistant",
 ]
 
+# Enabled AI employees (DPR Assistant, Site Assistant) are in every Raven user's sidebar
+raven_default_bots = ["construction_management.ai_employees.registry.raven_default_bots"]
+
 doc_events = {
 	# AI employees: a reply to a bot's questions is saved, judged and followed up
 	"Raven Message": {
