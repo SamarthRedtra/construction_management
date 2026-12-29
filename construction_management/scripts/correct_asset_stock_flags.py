@@ -182,13 +182,15 @@ def _replace(name, facts):
 		new.flags.controlled_procurement_api = True
 		new.insert(ignore_permissions=True)
 		done = f"New asset item {new_code}"
+	# First make the old one a plain stock item: ERPNext won't save, or disable, a fixed asset with stock history.
+	if old.is_fixed_asset or old.controlled_item_type == "Asset":
+		_keep_as_stock(name)
+		old = frappe.get_doc("Item", name)
 	if not pending:
 		old.disabled = 1
 		_save(old)
 		old.add_comment("Comment", f"Replaced by asset item {new_code}.")
 		return f"{done}, old one disabled"
-	if old.is_fixed_asset or old.controlled_item_type == "Asset":
-		_keep_as_stock(name)
 	return f"{done}, old one stays active until its stock, orders, bills and drafts are finished"
 
 
