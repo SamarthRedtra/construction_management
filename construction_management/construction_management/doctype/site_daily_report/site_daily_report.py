@@ -21,3 +21,13 @@ class SiteDailyReport(Document):
 				frappe.DuplicateEntryError,
 			)
 		self.total_overheads = sum(flt(row.amount) for row in self.overheads)
+
+	def on_change(self):
+		from construction_management.dpr_bot import chat_status
+
+		chat_status.on_report_change(self)
+
+	def after_delete(self):
+		from construction_management.dpr_bot import chat_status
+
+		chat_status.on_report_deleted(self)

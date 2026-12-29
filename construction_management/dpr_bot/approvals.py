@@ -14,7 +14,7 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.utils import flt, formatdate, now_datetime, strip_html
+from frappe.utils import flt, format_datetime, formatdate, now_datetime, strip_html
 
 from construction_management.dpr_bot import engine, form_data
 
@@ -413,29 +413,47 @@ def check_approved_lines(report, before: dict) -> None:
 # ---------------------------------------------------------------- telling the approvers
 
 
+def message_starts(part: str) -> tuple[str, str]:
+	"""How the message to an approver starts, before and after the approval."""
+	if part == ATTENDANCE:
+		return _("Attendance to approve"), _("Attendance approved")
+	return _("DPR to approve"), _("DPR approved")
+
+
+def approver_message(report, part: str) -> str:
+	"""What an approver is told about one part of a report, as it stands now (see chat_status.py)."""
+	to_approve, approved = message_starts(part)
+	about = f"<strong>{escape(engine._project_label(report.project))}</strong>, {formatdate(report.report_date)}."
+	if part == ATTENDANCE:
+		counts = form_data.counts(report)
+		about += " " + _("{0} present, {1} absent, {2} moved.").format(counts["Present"], counts["Absent"], counts["Moved"])
+	else:
+		about += " " + _("{0} BOQ item(s).").format(len(report.get("work_items") or []))
+	done = report.get(STATUS[part]) == APPROVED
+	if done:
+		by, at = report.get(f"{part}_approved_by"), report.get(f"{part}_approved_at")
+		who = f" {_('by')} {escape(engine._full_name(by))}" if by else ""
+		when = f", {format_datetime(at, 'dd-MM-yyyy HH:mm')}" if at else ""
+		text = f"✅ {approved}{who}{when}: {about}"
+	else:
+		text = f"{to_approve}: {about}"
+	links = engine._form_link(report.name, _("Open the DPR") if done else _("Open and approve"))
+	if part == ATTENDANCE:
+		links += f' · <a href="{escape(engine.attendance_url(report.report_date))}">{escape(_("All sites of the day"))}</a>'
+	return f"<p>{text}</p><p>👉 {links}</p>"
+
+
 def notify(report) -> None:
 	"""A personal message from the bot to each approver. Never stops the report."""
 	if not engine.ready():
 		return
-	label = escape(engine._project_label(report.project))
-	counts = form_data.counts(report)
-	link = engine._form_link(report.name, _("Open and approve"))
-	texts = {
-		ATTENDANCE: _("Attendance to approve: {0}, {1}. {2} present, {3} absent, {4} moved.").format(
-			f"<strong>{label}</strong>", formatdate(report.report_date), counts["Present"], counts["Absent"], counts["Moved"]
-		),
-		WORK: _("DPR to approve: {0}, {1}. {2} BOQ item(s).").format(
-			f"<strong>{label}</strong>", formatdate(report.report_date), len(report.get("work_items") or [])
-		),
-	}
-	all_sites = f'<a href="{escape(engine.attendance_url(report.report_date))}">{escape(_("All sites of the day"))}</a>'
-	links = {ATTENDANCE: f"{link} · {all_sites}", WORK: link}
-	for part, text in texts.items():
+	for part in (ATTENDANCE, WORK):
+		text = approver_message(report, part)
 		for user in approvers(part):
 			try:
 				with engine.as_bot_runner():
 					from construction_management.ai_employees.raven import dm
 
-					dm(engine.get_bot(engine.get_settings()), user, f"<p>{text}</p><p>👉 {links[part]}</p>")
+					dm(engine.get_bot(engine.get_settings()), user, text)
 			except Exception:
 				frappe.log_error(title=f"DPR Assistant: could not tell {user} about {report.name}")

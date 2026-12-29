@@ -367,7 +367,7 @@ def open_dpr(project: str, day=None) -> str:
 	heading = f"<strong>{escape(engine._project_label(project))}</strong>, {formatdate(day)}"
 	report = frappe.get_doc(REPORT, name) if name else None
 	if report and report.status == "Submitted":
-		return f"<p>✅ {_('The DPR is already sent')}: {heading}</p>{_sent_line(report)}{_link(report, _('Open the DPR'))}"
+		return already_sent(report)
 	if day < getdate(add_days(today, -api.EDIT_DAYS)) and not _sees_every_project():
 		frappe.throw(
 			_("The DPR of {0} can no longer be filled: only the last {1} days are open. Ask the project manager.").format(
@@ -390,6 +390,11 @@ def open_dpr(project: str, day=None) -> str:
 		parts.append(f"<p>{_('Roster')}: {roster.workers} {_('workers')}.</p>")
 	parts.append(_link(report, _("Continue the DPR") if started else _("Fill the DPR")))
 	return "".join(parts)
+
+
+def already_sent(report) -> str:
+	heading = f"<strong>{escape(engine._project_label(report.project))}</strong>, {formatdate(report.report_date)}"
+	return f"<p>✅ {_('The DPR is already sent')}: {heading}</p>{_sent_line(report)}{_link(report, _('Open the DPR'))}"
 
 
 def _entered_in_erp(project: str, day) -> list[str]:
@@ -443,6 +448,21 @@ def _fill(request) -> str:
 # ---------------------------------------------------------------- status
 
 
+def status_words(report) -> str:
+	words = {"Pending": _("not sent"), "Missed": _("not sent in time, still to fill")}
+	return words.get(report.status) or _("sent; attendance {0}, DPR {1}").format(
+		(report.attendance_status or "-").lower(), (report.dpr_status or "-").lower()
+	)
+
+
+def part_names() -> dict:
+	return {approvals.ATTENDANCE: _("attendance"), approvals.WORK: _("DPR")}
+
+
+def waiting_title(count: int) -> str:
+	return _("{0} report(s) wait for your approval").format(count)
+
+
 def _mine(request) -> str:
 	rows = api.my_site_reports()
 	if request.project:
@@ -457,16 +477,12 @@ def _mine(request) -> str:
 		for r in frappe.get_all(
 			REPORT,
 			filters={"name": ["in", [r["name"] for r in rows]]},
-			fields=["name", "attendance_status", "dpr_status", "dpr_approved_at"],
+			fields=["name", "status", "attendance_status", "dpr_status"],
 		)
 	}
-	words = {"Pending": _("not sent"), "Missed": _("not sent in time, still to fill")}
 	table = []
 	for row in rows:
-		about = details[row["name"]]
-		status = words.get(row["status"]) or _("sent; attendance {0}, DPR {1}").format(
-			(about.attendance_status or "-").lower(), (about.dpr_status or "-").lower()
-		)
+		status = status_words(details[row["name"]])
 		table.append([row["report_date_label"], row["project_label"], status, (_("Open"), engine.form_url(row["name"]))])
 	return f"<p><strong>{_('Your DPRs')}</strong></p>" + _table([_("Date"), _("Project"), _("Status"), ""], table)
 
@@ -474,7 +490,7 @@ def _mine(request) -> str:
 def _waiting(request) -> str:
 	if not any(approvals.can_approve(part) for part in approvals.STATUS):
 		return f"<p>{_('You do not approve DPRs. Send “My DPR status” to see where yours are.')}</p>"
-	names = {approvals.ATTENDANCE: _("attendance"), approvals.WORK: _("DPR")}
+	names = part_names()
 	rows = [
 		[r["report_date_label"], r["project_label"], ", ".join(names[p] for p in r["waiting"]), (_("Open"), engine.form_url(r["name"]))]
 		for r in api.my_site_reports()
@@ -482,7 +498,7 @@ def _waiting(request) -> str:
 	]
 	if not rows:
 		return f"<p>✅ {_('Nothing waits for your approval.')}</p>"
-	return f"<p><strong>{_('{0} report(s) wait for your approval').format(len(rows))}</strong></p>" + _table(
+	return f"<p><strong>{waiting_title(len(rows))}</strong></p>" + _table(
 		[_("Date"), _("Project"), _("To approve"), ""], rows
 	)
 

@@ -8,6 +8,9 @@ from frappe.utils import flt, getdate
 from construction_management.api.budget_control import validate_dpr_budget
 from construction_management.api.dpr_utils import stock_qty_as_of, sync_ledger_qty
 
+# Submitted DPRs allowed for the same BOQ Item, Project Site and date
+MAX_DPRS_PER_DAY = 3
+
 
 class DailyProgressRecord(Document):
 	def validate(self):
@@ -63,29 +66,63 @@ class DailyProgressRecord(Document):
 	
 	def validate_uniqueness(self):
 		"""
-		Ensure that a DPR for the same BOQ Item, Project Site, and Date doesn't already exist.
+		A site can do several activities of one BOQ Item in a day, each with its own DPR: up to
+		MAX_DPRS_PER_DAY submitted ones. An exact copy of a submitted DPR is still refused.
 		"""
 		if not (self.boq_item and self.date):
 			return
 
-		# Base filters
-		filters = {
-			"boq_item": self.boq_item,
-			"project_sites": self.project_sites,
-			"date": self.date,
-			"docstatus":1,
-			"name": ["!=", self.name]
-		}
+		submitted = frappe.get_all(
+			"Daily Progress Record",
+			filters={
+				"boq_item": self.boq_item,
+				"project_sites": self.project_sites or ["is", "not set"],
+				"date": self.date,
+				"docstatus": 1,
+				"name": ["!=", self.name or ""],
+			},
+			pluck="name",
+			order_by="creation asc",
+		)
+		if not submitted:
+			return
 
-		existing_dpr = frappe.db.get_value("Daily Progress Record", filters, "name")
-		if existing_dpr:
+		where = _("BOQ Item <b>{0}</b> at Site <b>{1}</b> on <b>{2}</b>").format(
+			self.boq_item, self.project_sites or _("No Site"), self.date
+		)
+		if len(submitted) >= MAX_DPRS_PER_DAY:
 			frappe.throw(
-				_("A Daily Progress Record (<b>{0}</b>) already exists for BOQ Item <b>{1}</b> at Site <b>{2}</b> on <b>{3}</b>.").format(
-					existing_dpr, self.boq_item, self.project_sites or _("No Site"), self.date
+				_("{0} already has {1} submitted Daily Progress Records (<b>{2}</b>). The limit is {3} per day.").format(
+					where, len(submitted), ", ".join(submitted), MAX_DPRS_PER_DAY
 				),
-				title=_("Duplicate Record")
+				title=_("Daily Limit Reached"),
 			)
-	
+
+		content = self._entered_content()
+		for name in submitted:
+			if frappe.get_doc("Daily Progress Record", name)._entered_content() == content:
+				frappe.throw(
+					_("This is an exact copy of Daily Progress Record <b>{0}</b> for {1}. If it is another activity, write it in the remarks.").format(
+						name, where
+					),
+					title=_("Duplicate Record"),
+				)
+
+	def _entered_content(self) -> tuple:
+		"""What a person enters on a DPR, to recognise the same work entered twice."""
+		rows = {
+			"materials": ("item_code", "qty"),
+			"employees": ("employee", "hours"),
+			"assets": ("asset", "hours"),
+			"overheads": ("account", "amount"),
+			"expenses": ("expense_type", "amount"),
+		}
+		return (
+			flt(self.area_covered, 3),
+			" ".join((self.remarks or "").split()).lower(),
+			*(sorted((row.get(key) or "", flt(row.get(value), 3)) for row in self.get(table) or []) for table, (key, value) in rows.items()),
+		)
+
 	def validate_material_stock(self):
 		"""
 		Validate that sufficient stock is available for each material entry.

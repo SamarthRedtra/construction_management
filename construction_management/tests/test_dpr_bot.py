@@ -3,6 +3,7 @@
 
 """DPR Assistant: ask, follow up, submit, CEO report, all on a patched clock."""
 
+import time
 import unittest
 from datetime import datetime
 from unittest.mock import patch
@@ -13,7 +14,7 @@ from frappe.utils import add_days, getdate, today
 
 from construction_management.ai_employees import questions, registry
 from construction_management.ai_employees.raven import as_bot_runner
-from construction_management.dpr_bot import api, chat, checkins, engine
+from construction_management.dpr_bot import api, approvals, chat, chat_status, checkins, engine
 
 MRG = "M R G INSULATION WORKS L.L.C"
 DAY = getdate(today())  # the edit window and "late" are measured from the real date
@@ -65,7 +66,9 @@ class DPRBotTestCase(IntegrationTestCase):
 			raise unittest.SkipTest("Needs MRG, Raven and the DPR Assistant DocTypes")
 		if not frappe.db.exists("DocType", "Daily Roster"):
 			raise unittest.SkipTest("Needs Daily Roster")
-		suffix = frappe.generate_hash(length=6)
+		suffix = cls.suffix = frappe.generate_hash(length=6)
+		# Jobs would go to the site's real worker, which then works on the same records as the tests
+		cls.enterClassContext(patch("frappe.enqueue"))
 		cls.engineer = _user(f"dpr-engineer-{suffix}@example.com", "Ravi")
 		cls.coordinator = _user(f"dpr-coordinator-{suffix}@example.com", "Asha")
 		cls.ceo = _user(f"dpr-ceo-{suffix}@example.com", "Chief")
@@ -105,15 +108,23 @@ class DPRBotTestCase(IntegrationTestCase):
 
 	@classmethod
 	def tearDownClass(cls):
-		for name in frappe.get_all(engine.REPORT, filters={"project": ["in", [cls.project, cls.idle_project]]}, pluck="name"):
-			frappe.delete_doc(engine.REPORT, name, force=True, ignore_permissions=True)
-		for project in (cls.project, cls.idle_project):
-			frappe.db.delete(questions.DOCTYPE, {"project": project})
-			frappe.db.delete("AI Employee Activity", {"project": project})
-		frappe.db.delete("AI Employee Activity", {"reference_doctype": engine.SUMMARY, "project": ["is", "not set"]})
-		for day in (DAY, add_days(DAY, 1)):
-			if frappe.db.exists(engine.SUMMARY, str(day)):
-				frappe.delete_doc(engine.SUMMARY, str(day), force=True, ignore_permissions=True)
+		frappe.set_user("Administrator")
+		frappe.db.commit()
+		for attempt in range(5):  # the real worker may still be answering a test chat
+			try:
+				cls._clean_up()
+				frappe.db.commit()
+				break
+			except frappe.QueryDeadlockError:
+				frappe.db.rollback()
+				if attempt == 4:
+					raise
+				time.sleep(1)
+		super().tearDownClass()
+
+	@classmethod
+	def _clean_up(cls):
+		# The site's own settings first, whatever happens to the rest
 		settings = frappe.get_single(engine.SETTINGS)
 		for key in ("enabled", "pilot_mode", "require_roster", "skip_days", "ask_time", "follow_up_times",
 					"escalate_on_last_follow_up", "ceo_report_time", "bot", "ask_for_explanations",
@@ -124,7 +135,39 @@ class DPRBotTestCase(IntegrationTestCase):
 		settings.flags.ignore_validate = True
 		settings.save(ignore_permissions=True)
 		frappe.db.commit()
-		super().tearDownClass()
+		for name in frappe.get_all(engine.REPORT, filters={"project": ["in", [cls.project, cls.idle_project]]}, pluck="name"):
+			frappe.delete_doc(engine.REPORT, name, force=True, ignore_permissions=True)
+		for project in (cls.project, cls.idle_project):
+			frappe.db.delete(questions.DOCTYPE, {"project": project})
+			frappe.db.delete("AI Employee Activity", {"project": project})
+		frappe.db.delete("AI Employee Activity", {"reference_doctype": engine.SUMMARY, "project": ["is", "not set"]})
+		for day in (DAY, add_days(DAY, 1)):
+			if frappe.db.exists(engine.SUMMARY, str(day)):
+				frappe.delete_doc(engine.SUMMARY, str(day), force=True, ignore_permissions=True)
+		cls._remove_records()
+
+	@classmethod
+	def _remove_records(cls):
+		"""Everything setUpClass made, and what the bot wrote about it (real approvers get those messages too)."""
+		projects = [cls.project, cls.idle_project]
+		users = [cls.engineer, cls.coordinator, cls.ceo, cls.outsider]
+		channels = frappe.get_all("Raven Channel", {"linked_doctype": "Project", "linked_document": ["in", projects]}, pluck="name")
+		channels += frappe.get_all(
+			"Raven Channel", {"is_direct_message": 1}, or_filters={"dm_user_1": ["in", users], "dm_user_2": ["in", users]}, pluck="name"
+		)
+		frappe.db.delete("Raven Message", {"is_bot_message": 1, "text": ["like", f"%TEST-DPR-%-{cls.suffix}%"]})
+		frappe.db.delete("Raven Message", {"channel_id": ["in", channels]})
+		employees = [cls.engineer_employee, cls.coordinator_employee, cls.worker]
+		for doctype, names in (
+			("Raven Channel", channels),
+			("Daily Roster", frappe.get_all("Daily Roster", {"project": ["in", projects]}, pluck="name")),
+			("Project", projects),
+			("Employee", employees),
+			("Raven User", frappe.get_all("Raven User", {"user": ["in", users]}, pluck="name")),
+			("User", users),
+		):
+			for name in names:
+				frappe.delete_doc(doctype, name, force=True, ignore_permissions=True, ignore_missing=True)
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -332,7 +375,7 @@ class TestDPRBot(DPRBotTestCase):
 		report = self._ask()
 		self._tick("21:05")
 		summary = frappe.get_doc(engine.SUMMARY, str(DAY))
-		self.assertEqual(summary.missing, 1)
+		self.assertEqual(summary.missing, frappe.db.count(engine.REPORT, {"report_date": DAY, "status": ["!=", "Submitted"]}))
 		self.assertIn(self.ceo, summary.recipients)
 		dms = self._ceo_messages()
 		self.assertEqual(len(dms), 1)
@@ -687,6 +730,91 @@ class TestApprovals(ReportHelpers, DPRBotTestCase):
 		).insert(ignore_permissions=True)
 		people = api.get_site_report(other.name)["workers"]
 		self.assertEqual([(w["employee"], w["moved_from"]) for w in people], [(self.worker, self.project)])
+
+
+	# -------------------------------------------------------------- old chat messages
+
+	def _message(self, user, starts):
+		"""The bot's latest personal message to somebody about this test's report, with that start."""
+		channel = engine.get_bot(engine.get_settings()).create_direct_message_channel(user)
+		rows = frappe.get_all("Raven Message", {"channel_id": channel, "is_bot_message": 1}, ["name", "text", "content", "is_edited"], order_by="creation desc")
+		return next((m for m in rows if m.content.startswith(starts)), None)
+
+	def test_old_chat_messages_follow_the_approvals(self):
+		report, _out = self._sent()
+		self.assertIn("Open and approve", self._message(self.outsider, "DPR to approve").text)
+		self._as(self.coordinator, api.approve_attendance, report.name)
+		with patch.object(chat_status.frappe, "publish_realtime") as live:
+			chat_status.refresh(report.name)
+		# An open chat redraws a message only when "modified" is new
+		edits = [c.args[1]["message_details"] for c in live.call_args_list if c.args[0] == "message_edited"]
+		self.assertTrue(edits and all(e.get("modified") for e in edits))
+		self.assertIn("All sites of the day", self._message(self.coordinator, "✅ Attendance approved by Asha").text)
+		self.assertTrue(self._message(self.outsider, "DPR to approve"))  # the other part still waits
+		self._as(self.outsider, api.approve_dpr, report.name)
+		chat_status.refresh(report.name)
+		message = self._message(self.outsider, "✅ DPR approved by Omar")
+		self.assertNotIn("Open and approve", message.text)
+		self.assertFalse(message.is_edited)
+		self.assertEqual(chat_status.refresh(report.name), 0)  # nothing more to change
+		# Approval undone: it asks again
+		report.reload()
+		approvals.set_approved(report, approvals.WORK, False)
+		chat_status.refresh(report.name)
+		self.assertIn("Open and approve", self._message(self.outsider, "DPR to approve").text)
+
+	def test_old_fill_message_says_the_dpr_was_sent(self):
+		html = self._as(self.engineer, chat.open_dpr, self.project, DAY)
+		bot = engine.get_bot(engine.get_settings())
+		message = engine.post(bot, bot.create_direct_message_channel(self.engineer), html)
+		self._ask()  # the question in the project's group
+		asked = self._report().ask_message
+		chat_status.refresh(self._report().name)
+		self.assertIn("Fill the DPR", frappe.db.get_value("Raven Message", message, "text"))
+		report, _out = self._sent()
+		chat_status.refresh(report.name)
+		for name, gone in ((message, "Fill the DPR"), (asked, "Open today's site report")):
+			text = frappe.db.get_value("Raven Message", name, "text")
+			self.assertNotIn(gone, text)
+			self.assertEqual(text.count("already sent"), 1)
+			self.assertIn("waiting for Omar", text)
+		self._as(self.outsider, api.approve_dpr, report.name)
+		chat_status.refresh(report.name)
+		for name in (message, asked):
+			text = frappe.db.get_value("Raven Message", name, "text")
+			self.assertIn("DPR: approved ✅", text)
+			self.assertEqual(text.count("already sent"), 1)
+
+	def test_old_lists_and_deleted_reports(self):
+		report, _out = self._sent()
+		channel = engine.get_bot(engine.get_settings()).create_direct_message_channel(self.outsider)
+		names = []
+		for text in ("What waits for my approval", "My DPR status"):
+			html = self._as(self.outsider if "waits" in text else self.engineer, chat.respond, text)
+			names.append(engine.post(engine.get_bot(engine.get_settings()), channel, html))
+		self._as(self.outsider, api.approve_dpr, report.name)
+		chat_status.refresh(report.name)
+		waiting, status = (frappe.db.get_value("Raven Message", n, "text") for n in names)
+		row = next(r for r in waiting.split("<tr>") if report.name in r)
+		self.assertIn("approved ✅", row)
+		self.assertIn("sent; attendance waiting, DPR approved", status)
+		frappe.delete_doc(engine.REPORT, report.name, force=True, ignore_permissions=True)
+		chat_status.refresh(report.name)
+		self.assertIn("(report deleted)", frappe.db.get_value("Raven Message", names[1], "text"))
+
+	def test_every_change_of_a_sent_report_updates_the_chat(self):
+		with patch.object(chat_status, "_enqueue") as queued:
+			report = self._ask()
+			queued.assert_not_called()
+			report, _out = self._sent()
+			for change in (
+				lambda: self._as(self.coordinator, api.approve_attendance, report.name),
+				lambda: self._as(self.outsider, api.approve_dpr, report.name),
+				lambda: frappe.delete_doc(engine.REPORT, report.name, force=True, ignore_permissions=True),
+			):
+				queued.reset_mock()
+				change()
+				queued.assert_called()
 
 
 class TestAIEmployeeQuestions(ReportHelpers, DPRBotTestCase):
