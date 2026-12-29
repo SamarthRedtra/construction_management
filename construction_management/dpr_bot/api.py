@@ -11,15 +11,16 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, formatdate, getdate, now_datetime
 
-from construction_management.dpr_bot import engine
+from construction_management.dpr_bot import approvals, checkins, engine, form_data
 
 REPORT = engine.REPORT
 MANAGER_ROLES = {"System Manager", "Projects Manager", "CEO"}
 EDIT_DAYS = 3  # site users may fill / correct a report up to this many days after its date
 IMAGE_TYPES = {"jpg", "jpeg", "png", "webp", "heic", "heif", "gif"}
+FILE_TYPES = IMAGE_TYPES | {"pdf"}
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 NUMBER_FIELDS = ("staff_on_site", "labour_worked", "subcontractor_workers")
-TEXT_FIELDS = ("equipment_used", "work_done", "plan_for_tomorrow", "blockers", "needs_from_office")
+TEXT_FIELDS = ("remarks", "equipment_used", "work_done", "plan_for_tomorrow", "blockers", "needs_from_office")
 OVERHEAD_CATEGORIES = ("Transport", "Equipment hire", "Fuel", "Food & accommodation", "Tools", "Other")
 
 
@@ -48,6 +49,8 @@ def can_access(report, user: str | None = None) -> bool:
 		return True
 	if user in (report.engineer_users or "").splitlines():
 		return True
+	if any(approvals.can_approve(part, user) for part in approvals.STATUS):
+		return True
 	return user in _team_users(report.project)
 
 
@@ -57,12 +60,15 @@ def _get(name: str, for_edit: bool = False):
 	report = frappe.get_doc(REPORT, name)
 	if not can_access(report):
 		frappe.throw(_("You are not on the site team of this project."), frappe.PermissionError)
-	if for_edit and not can_edit(report):
+	if for_edit and not (can_edit(report) or (report.status == "Submitted" and approvals.editable_parts(report))):
 		frappe.throw(_("This report is closed. Ask the project manager to correct it."), frappe.PermissionError)
 	return report
 
 
 def can_edit(report) -> bool:
+	"""Fill in the report. Once it is sent only the approvers change it (approvals.editable_parts)."""
+	if report.status == "Submitted":
+		return False
 	if _is_manager() or frappe.session.user == "Administrator":
 		return True
 	return getdate(add_days(report.report_date, EDIT_DAYS)) >= getdate(now_datetime())
@@ -100,15 +106,28 @@ def _payload(report) -> dict:
 				"uom": m.uom,
 				"source": m.source,
 				"stock_entry": m.stock_entry,
+				"boq_item": m.get("boq_item"),
+				"project_site": m.get("project_site"),
 			}
 			for m in report.materials
 		],
 		**warehouse_materials(report.project, report.report_date),
 		**project_boq_work(report),
+		**form_data.for_form(report),
+		**approvals.for_form(report),
 		"overheads": [
 			{"category": o.category, "description": o.description, "amount": flt(o.amount)} for o in report.overheads
 		],
-		"photos": [{"image": p.image, "caption": p.caption, "file": files.get(p.image)} for p in report.photos],
+		"photos": [
+			{
+				"image": p.image,
+				"caption": p.caption,
+				"file": files.get(p.image),
+				"boq_item": p.get("boq_item"),
+				"project_site": p.get("project_site"),
+			}
+			for p in report.photos
+		],
 		"overhead_categories": list(OVERHEAD_CATEGORIES),
 		"quality_flags": [f for f in (report.quality_flags or "").splitlines() if f.strip()],
 		"checks": [
@@ -134,7 +153,7 @@ def get_site_report(name: str) -> dict:
 	return _payload(_get(name))
 
 
-def _apply(report, data: dict) -> None:
+def _apply(report, data: dict, draft: bool = False) -> None:
 	for field in NUMBER_FIELDS:
 		if field in data:
 			value = data.get(field)
@@ -143,8 +162,21 @@ def _apply(report, data: dict) -> None:
 		if field in data:
 			report.set(field, (data.get(field) or "").strip())
 
+	for field in form_data.TIME_FIELDS:
+		if field in data:
+			report.set(field, form_data.clean_time(data.get(field)))
+
+	if "workers" in data:
+		form_data.apply_workers(report, data.get("workers") or [])
+
 	if "work_items" in data:
-		_apply_work_items(report, data.get("work_items") or [])
+		_apply_work_items(report, data.get("work_items") or [], draft)
+	lines = {(row.boq_item, row.get("project_site") or None) for row in report.get("work_items") or []}
+
+	def work_line(row) -> dict:
+		"""The BOQ line a material or photo belongs to; empty when that line is not in the report."""
+		key = (row.get("boq_item"), row.get("project_site") or None)
+		return {"boq_item": key[0], "project_site": key[1]} if key in lines else {}
 
 	if "materials" in data:
 		# ERP issues stay as they are; the site's own lines are replaced
@@ -164,9 +196,9 @@ def _apply(report, data: dict) -> None:
 			if uom and not frappe.db.exists("UOM", uom):
 				uom = None
 			rows.append(
-				{"item_code": item_code, "item_name": name, "qty": flt(line.get("qty")), "uom": uom, "source": "Reported by site"}
+				{"item_code": item_code, "item_name": name, "qty": flt(line.get("qty")), "uom": uom, "source": "Reported by site", **work_line(line)}
 			)
-		report.set("materials", [{k: r.get(k) for k in ("item_code", "item_name", "qty", "uom", "source", "stock_entry")} for r in rows])
+		report.set("materials", [{k: r.get(k) for k in ("item_code", "item_name", "qty", "uom", "source", "stock_entry", "boq_item", "project_site")} for r in rows])
 
 	if "overheads" in data:
 		rows = []
@@ -188,7 +220,7 @@ def _apply(report, data: dict) -> None:
 		report.set(
 			"photos",
 			[
-				{"image": p.get("image"), "caption": (p.get("caption") or "").strip()}
+				{"image": p.get("image"), "caption": (p.get("caption") or "").strip(), **work_line(p)}
 				for p in data.get("photos") or []
 				if p.get("image") in allowed
 			],
@@ -216,32 +248,52 @@ def _after_save(report) -> None:
 	report.reload()
 
 
+def _save_sent(report, data: dict) -> None:
+	"""An approver's edit of a sent report: recorded, and carried to the draft DPRs and the other sites."""
+	data = approvals.allowed_data(report, data)
+	before, moved = approvals.snapshot(report), approvals.moves(report)
+	approved = approvals.approved_lines(report)
+	drafts = {row.dpr for row in report.work_items if row.dpr and not row.dpr_existing}
+	if set(data) - {"answers"}:
+		_apply(report, data, draft=True)
+		approvals.check_approved_lines(report, approved)
+	if data.get("answers"):
+		_refresh_checks(report, data)
+	report.save(ignore_permissions=True)
+	approvals.record_edit(report, before)
+	if "workers" in data:
+		approvals.sync_moves(report, moved)
+	if report.dpr_status == approvals.WAITING and set(data) & {"work_items", "materials", "remarks", "workers"}:
+		approvals.sync_drafts(report, removed=drafts - {row.dpr for row in report.work_items})
+
+
 @frappe.whitelist(methods=["POST"])
 def save_site_report(name: str, data) -> dict:
+	report, data = _get(name), _data(data)
+	if report.status == "Submitted":
+		_save_sent(report, data)
+		if data.get("answers"):
+			_after_save(report)
+		if report.attendance_status == approvals.APPROVED and checkins.made(report):
+			checkins.sync(report)
+		return _payload(report)
 	report = _get(name, for_edit=True)
-	data = _data(data)
-	_apply(report, data)
-	if report.status == "Submitted":
-		_refresh_checks(report, data)
-		report.add_comment("Edit", _("Site report updated after submission by {0}").format(frappe.session.user))
+	_apply(report, data, draft=True)
 	report.save(ignore_permissions=True)
-	if report.status == "Submitted":
-		pending = report.flags.question_answers
-		frappe.db.commit()
-		report.flags.question_answers = pending
-		_after_save(report)
-		if engine.ready() and report.channel_id:
-			engine.ask_questions(report)
 	return _payload(report)
 
 
 @frappe.whitelist(methods=["POST"])
 def submit_site_report(name: str, data=None) -> dict:
+	"""Send for approval: lock the report for the engineer and make the draft DPRs."""
+	report = _get(name)
+	if report.status == "Submitted":
+		return save_site_report(name, data)
 	report = _get(name, for_edit=True)
 	data = _data(data)
 	if data:
-		_apply(report, data)
-	missing = []
+		_apply(report, data, draft=True)
+	missing = form_data.missing_times(report)
 	if report.labour_worked is None or report.labour_worked == "":
 		missing.append(_("Labour worked"))
 	if project_boq_work(report)["boq_items"]:
@@ -249,26 +301,93 @@ def submit_site_report(name: str, data=None) -> dict:
 			missing.append(_("Today's quantity for a BOQ item"))
 	elif not (report.work_done or "").strip():
 		missing.append(_("Work done today"))
+	missing += form_data.incomplete_lines(report)
 	if missing:
 		frappe.throw(_("Please fill: {0}").format(", ".join(missing)))
 
-	first_submit = report.status != "Submitted"
-	if first_submit:
-		now = now_datetime()
-		report.status = "Submitted"
-		report.submitted_by = frappe.session.user
-		report.submitted_at = now
-		report.on_time = 1 if now <= engine.report_deadline(engine.get_settings(), report.report_date) else 0
+	now = now_datetime()
+	report.update(
+		{
+			"status": "Submitted",
+			"submitted_by": frappe.session.user,
+			"submitted_at": now,
+			"on_time": 1 if now <= engine.report_deadline(engine.get_settings(), report.report_date) else 0,
+			"attendance_status": approvals.WAITING,
+			"dpr_status": approvals.WAITING,
+		}
+	)
 	_refresh_checks(report, data)
 	report.save(ignore_permissions=True)
+	approvals.sync_moves(report)
+	approvals.sync_drafts(report)
 	pending = report.flags.question_answers
 	frappe.db.commit()
 	report.flags.question_answers = pending
 	_after_save(report)
-	if first_submit:
-		engine.acknowledge(report, first_submit)
-	elif engine.ready() and report.channel_id:
-		engine.ask_questions(report)
+	engine.acknowledge(report, True)
+	approvals.notify(report)
+	return _payload(report)
+
+
+def _for_approval(name: str, part: str, data):
+	report = _get(name)
+	if report.status != "Submitted":
+		frappe.throw(_("The site engineer has not sent this report yet."))
+	if part not in approvals.editable_parts(report):
+		frappe.throw(_("You cannot approve this."), frappe.PermissionError)
+	if _data(data):
+		_save_sent(report, _data(data))
+	return report
+
+
+def _approve_attendance(name: str, data, create_checkins) -> tuple:
+	report = _for_approval(name, approvals.ATTENDANCE, data)
+	missing = form_data.missing_times(report)
+	if missing:
+		frappe.throw(_("Please fill: {0}").format(", ".join(missing)))
+	if report.attendance_status != approvals.APPROVED or _data(data):
+		approvals.set_approved(report, approvals.ATTENDANCE)
+	# Check-ins made before follow every correction, asked for or not
+	made = checkins.sync(report) if cint(create_checkins) or checkins.made(report) else None
+	return report, made
+
+
+@frappe.whitelist(methods=["POST"])
+def approve_attendance(name: str, data=None, create_checkins=0) -> dict:
+	report, made = _approve_attendance(name, data, create_checkins)
+	return {**_payload(report), "checkin_result": made}
+
+
+def _only_attendance_approvers() -> None:
+	if not approvals.can_approve(approvals.ATTENDANCE):
+		frappe.throw(_("Only the attendance approvers can open this."), frappe.PermissionError)
+
+
+@frappe.whitelist()
+def attendance_overview(date: str | None = None) -> dict:
+	"""Everybody on every site that day, project by project (page /site-attendance)."""
+	_only_attendance_approvers()
+	return checkins.day_overview(date or now_datetime())
+
+
+@frappe.whitelist(methods=["POST"])
+def approve_site_attendance(name: str, create_checkins=0) -> dict:
+	"""Approve one project from /site-attendance."""
+	_only_attendance_approvers()
+	report, made = _approve_attendance(name, None, create_checkins)
+	return {"site": checkins.site_row(report), "checkin_result": made}
+
+
+@frappe.whitelist(methods=["POST"])
+def approve_dpr(name: str, data=None) -> dict:
+	"""Submit the DPRs. A line the ERP refuses keeps its draft and the reason; the others go through."""
+	report = _for_approval(name, approvals.WORK, data)
+	missing = form_data.incomplete_lines(report)
+	if missing:
+		frappe.throw(_("Please fill: {0}").format(", ".join(missing)))
+	approvals.sync_drafts(report)
+	if not report.work_items or approvals.submit_drafts(report):
+		approvals.set_approved(report, approvals.WORK)
 	return _payload(report)
 
 
@@ -280,11 +399,11 @@ def upload_site_photo(name: str) -> dict:
 		frappe.throw(_("No photo received"))
 	filename = upload.filename or "photo.jpg"
 	extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-	if extension not in IMAGE_TYPES:
-		frappe.throw(_("Only photos can be attached (jpg, png, webp, heic)."))
+	if extension not in FILE_TYPES:
+		frappe.throw(_("Only photos and PDF files can be attached."))
 	content = upload.stream.read()
 	if len(content) > MAX_PHOTO_BYTES:
-		frappe.throw(_("The photo is larger than 10 MB."))
+		frappe.throw(_("The file is larger than 10 MB."))
 	file_doc = frappe.get_doc(
 		{
 			"doctype": "File",
@@ -306,22 +425,34 @@ def my_site_reports() -> list[dict]:
 	rows = frappe.get_all(
 		REPORT,
 		filters={"report_date": [">=", since]},
-		fields=["name", "project", "report_date", "status", "engineer_users"],
+		fields=["name", "project", "report_date", "status", "engineer_users", "attendance_status", "dpr_status"],
 		order_by="report_date desc, project asc",
 	)
+	parts = [part for part in approvals.STATUS if approvals.can_approve(part, user)]
+	if parts:
+		# Everything still waiting for this approver, however old
+		rows += frappe.get_all(
+			REPORT,
+			filters={"report_date": ["<", since], "status": "Submitted"},
+			or_filters={approvals.STATUS[part]: approvals.WAITING for part in parts},
+			fields=["name", "project", "report_date", "status", "engineer_users", "attendance_status", "dpr_status"],
+			order_by="report_date desc, project asc",
+		)
 	manager = _is_manager(user) or user == "Administrator"
 	result = []
 	for row in rows:
-		if manager or user in (row.engineer_users or "").splitlines() or user in _team_users(row.project):
+		waiting = [part for part in parts if row.get(approvals.STATUS[part]) == approvals.WAITING]
+		if manager or waiting or user in (row.engineer_users or "").splitlines() or user in _team_users(row.project):
 			result.append(
 				{
 					"name": row.name,
 					"project_label": engine._project_label(row.project),
 					"report_date_label": formatdate(row.report_date),
 					"status": row.status,
+					"waiting": waiting,
 				}
 			)
-	return result
+	return sorted(result, key=lambda r: not r["waiting"])
 
 
 @frappe.whitelist()
@@ -347,7 +478,7 @@ def project_boq_work(report) -> dict:
 	rows = frappe.get_all(
 		"BOQ Item",
 		filters={"project": report.project},
-		fields=["name", "label", "description", "unit", "balance_qty"],
+		fields=["name", "label", "description", "unit", "balance_qty", "parent_bill.bill_no as bill"],
 		order_by="label asc, name asc",
 	)
 	return {
@@ -355,6 +486,7 @@ def project_boq_work(report) -> dict:
 			{
 				"boq_item": row.name,
 				"label": _boq_label(row),
+				"bill": row.get("bill") or "",
 				"unit": row.unit or "",
 				"balance_qty": flt(row.balance_qty),
 				"qty": saved.get(row.name) or None,
@@ -362,7 +494,18 @@ def project_boq_work(report) -> dict:
 			for row in rows
 		],
 		"work_items": [
-			{"boq_item": row.boq_item, "label": row.label, "qty": flt(row.qty), "unit": row.unit}
+			{
+				"boq_item": row.boq_item,
+				"label": row.label,
+				"qty": flt(row.qty),
+				"unit": row.unit,
+				"project_site": row.get("project_site"),
+				"workers": (row.get("workers") or "").splitlines(),
+				"dpr": row.get("dpr"),
+				"dpr_existing": cint(row.get("dpr_existing")),
+				"dpr_note": row.get("dpr_note") or "",
+				"approved": bool(row.get("dpr") and frappe.db.get_value(approvals.DPR, row.dpr, "docstatus") == 1),
+			}
 			for row in (report.get("work_items") or [])
 		],
 	}
@@ -375,7 +518,8 @@ def _boq_label(row) -> str:
 	return frappe.utils.strip_html(row.description or "").strip() or row.name
 
 
-def _apply_work_items(report, lines: list) -> None:
+def _apply_work_items(report, lines: list, draft: bool = False) -> None:
+	"""``draft`` keeps lines whose quantity is not entered yet."""
 	allowed = {
 		row.name: row
 		for row in frappe.get_all(
@@ -384,19 +528,47 @@ def _apply_work_items(report, lines: list) -> None:
 			fields=["name", "label", "description", "unit"],
 		)
 	}
-	saved = []
+	sites = form_data.site_names(report.project) if any(line.get("project_site") for line in lines) else {}
+	present = {w.employee for w in report.get("workers") or [] if w.status == "Present"}
+	old = {row.dpr: row for row in report.get("work_items") or [] if row.get("dpr")}
+	saved, seen = [], set()
 	for line in lines:
 		boq_item = line.get("boq_item")
 		qty = flt(line.get("qty"))
 		item = allowed.get(boq_item)
-		if not item or qty <= 0:
+		if not item or (qty <= 0 and not draft):
 			continue
-		saved.append({"boq_item": boq_item, "label": _boq_label(item), "qty": qty, "unit": item.unit or ""})
+		site = line.get("project_site") if line.get("project_site") in sites else None
+		label = _boq_label(item)
+		if (boq_item, site) in seen:
+			frappe.throw(_("{0} is entered twice for the same site. Put it in one line.").format(label))
+		seen.add((boq_item, site))
+		draft_row = old.get(line.get("dpr"))
+		if draft_row and draft_row.boq_item != boq_item:
+			draft_row = None
+		workers = [e for e in dict.fromkeys(line.get("workers") or []) if e in present]
+		saved.append(
+			{
+				"boq_item": boq_item,
+				"label": label[:140],
+				"qty": max(qty, 0),
+				"unit": item.unit or "",
+				"project_site": site,
+				"workers": "\n".join(workers),
+				"worker_count": len(workers),
+				"dpr": draft_row.dpr if draft_row else None,
+				"dpr_existing": draft_row.dpr_existing if draft_row else 0,
+				"dpr_note": draft_row.dpr_note if draft_row else None,
+			}
+		)
 	had_lines = bool(report.get("work_items"))
 	report.set("work_items", saved)
 	if saved:
 		report.work_done = "\n".join(
-			f"{row['label']}: {flt(row['qty'])} {row['unit']}".strip() for row in saved
+			f"{row['label']}: {flt(row['qty'])} {row['unit']}".strip()
+			+ (f" ({sites[row['project_site']]})" if row["project_site"] else "")
+			for row in saved
+			if row["qty"]
 		)
 	elif had_lines:
 		report.work_done = ""
@@ -445,3 +617,32 @@ def search_items(txt: str = "") -> list[dict]:
 		limit_page_length=15,
 		order_by="item_name asc",
 	)
+
+
+@frappe.whitelist()
+def search_workers(name: str, txt: str = "") -> list[dict]:
+	"""Active employees of the report's company, to add someone who is not on the roster."""
+	report = _get(name, for_edit=True)
+	txt = (txt or "").strip()
+	if len(txt) < 2:
+		return []
+	return frappe.get_all(
+		"Employee",
+		filters={"status": "Active", "company": report.company},
+		or_filters={"name": ["like", f"%{txt}%"], "employee_name": ["like", f"%{txt}%"]},
+		fields=["name as employee", "employee_name", "designation"],
+		order_by="employee_name asc",
+		limit_page_length=20,
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def add_site(name: str, site_name: str) -> dict:
+	"""A new Project Site, for a place that is not in the list yet (as in Bulk DPR Entry)."""
+	from construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_entry import (
+		create_quick_project_site,
+	)
+
+	report = _get(name, for_edit=True)
+	site = create_quick_project_site(report.project, (site_name or "").strip()[:140])
+	return {"name": site["name"], "label": site["site_name"]}

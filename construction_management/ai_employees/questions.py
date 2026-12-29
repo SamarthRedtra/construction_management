@@ -255,20 +255,24 @@ def split_answers(text: str) -> dict[int, str]:
 	return numbered
 
 
+def questions_behind(doc) -> list:
+	"""The questions a Raven message replies to; empty when it is not a reply to questions."""
+	targets = [m for m in (doc.linked_message if cint(doc.is_reply) else None, doc.channel_id) if m]
+	if not targets:
+		return []
+	return frappe.get_all(
+		DOCTYPE,
+		filters={"raven_message": ["in", _question_messages(targets)]},
+		fields=["name", "number", "status", "employee", "raven_message"],
+		order_by="number asc",
+	)
+
+
 def on_raven_message(doc, method=None) -> None:
 	"""Raven Message after_insert: a reply to an AI employee's questions is saved and judged."""
 	if cint(doc.is_bot_message) or doc.message_type != "Text" or not frappe.db.exists("DocType", DOCTYPE):
 		return
-	targets = [m for m in (doc.linked_message if cint(doc.is_reply) else None, doc.channel_id) if m]
-	if not targets:
-		return
-	messages = _question_messages(targets)
-	rows = frappe.get_all(
-		DOCTYPE,
-		filters={"raven_message": ["in", messages]},
-		fields=["name", "number", "status", "employee", "raven_message"],
-		order_by="number asc",
-	)
+	rows = questions_behind(doc)
 	if not rows:
 		return
 	try:

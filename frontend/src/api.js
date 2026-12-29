@@ -58,6 +58,10 @@ export function call(method, args = {}) {
 	return request(METHOD_PREFIX + method, args, method.startsWith("get_") ? "GET" : "POST")
 }
 
+export function getDuplicateInvoices(args) {
+	return request("construction_management.api.supplier_invoice_check.get_duplicates", args, "GET")
+}
+
 export async function linkSearch(doctype, txt = "", filters = {}) {
 	const result = await request("frappe.desk.search.search_link", { doctype, txt, filters, page_length: 20 }, "POST")
 	return result || []

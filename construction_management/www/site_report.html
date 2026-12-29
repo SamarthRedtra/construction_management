@@ -7,6 +7,7 @@
 	<style>
 		:root { --ink: #1f2933; --muted: #6b7785; --line: #e3e7ec; --bg: #f5f6f8; --card: #fff; --brand: #1d4ed8; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; }
 		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
 		body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
 		header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 16px; }
 		header h1 { font-size: 17px; margin: 0; }
@@ -23,10 +24,7 @@
 		.chip.Submitted { background: #dcfce7; color: var(--ok); }
 		.chip.Pending { background: #fef3c7; color: var(--warn); }
 		.chip.Missed { background: #fee2e2; color: var(--bad); }
-		.ro { background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--line); }
 		.line { display: grid; grid-template-columns: 1fr 76px 72px 36px; gap: 6px; margin-bottom: 8px; align-items: center; }
-		.stock { display: grid; grid-template-columns: 1fr 88px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
-		.stock .avail { font-size: 13px; color: var(--muted); }
 		.line.oh { grid-template-columns: 120px 1fr 90px 36px; }
 		.line .x { border: 0; background: none; font-size: 20px; color: var(--muted); cursor: pointer; }
 		.erp { font-size: 14px; color: var(--muted); padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
@@ -48,22 +46,80 @@
 		.toast.bad { background: var(--bad); }
 		.list a { display: flex; justify-content: space-between; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
 		.muted { color: var(--muted); font-size: 14px; }
+		.all-sites { display: block; color: var(--brand); font-weight: 600; text-decoration: none; }
+		.tick { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); font-size: 16px; cursor: pointer; }
+		.tick input { width: 22px; height: 22px; margin: 0; flex: none; }
 		.hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
 		@media (max-width: 420px) { .line { grid-template-columns: 1fr 64px 60px 30px; } .line.oh { grid-template-columns: 1fr 1fr; } .line.oh .desc { grid-column: 1 / -1; order: 3; } }
+		/* Manpower */
+		.steps { display: flex; gap: 6px; margin-top: 10px; max-width: 680px; }
+		.steps button { flex: 1; font: inherit; font-size: 14px; padding: 7px 4px; border: 0; border-bottom: 3px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+		.steps button.on { border-color: var(--brand); color: var(--brand); font-weight: 600; }
+		.shifts { display: flex; gap: 8px; margin-bottom: 10px; }
+		.shifts button { flex: 1; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); cursor: pointer; }
+		.shifts button.on { border: 2px solid var(--brand); font-weight: 600; }
+		.zone { border: 1px dashed #b8c0cc; border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+		.zone.over { background: #eff6ff; border-color: var(--brand); }
+		.zone h3 { margin: 0 0 8px; font-size: 15px; }
+		.zone.Present h3 { color: var(--ok); } .zone.Absent h3 { color: var(--bad); }
+		.person { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-left: 5px solid var(--brand); border-radius: 8px; background: #fff; padding: 6px 8px 6px 10px; margin-bottom: 6px; }
+		.person.external { border-left-color: var(--bad); }
+		.person .who { flex: 1; min-width: 0; font: inherit; text-align: left; border: 0; background: none; color: var(--ink); padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
+		.person .who small { display: block; color: var(--muted); font-size: 13px; }
+		.person .act { font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); padding: 7px 12px; cursor: pointer; white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+		.person .act:disabled { color: var(--muted); }
+		.person .round { width: 38px; padding: 7px 0; text-align: center; }
+		.link { border: 0; background: none; color: var(--brand); font: inherit; font-weight: 600; padding: 8px 0; cursor: pointer; display: block; }
+		.sum { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+		.sum .muted { display: flex; justify-content: space-between; gap: 8px; }
+		.note { font-size: 14px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 8px 10px; margin-top: 8px; overflow-wrap: anywhere; }
+		.note.ok { background: #f0fdf4; border-color: #86efac; }
+		.over-balance { color: var(--bad); }
+		.changes { white-space: pre-line; font-size: 14px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+		.chip.Approved { background: #dcfce7; color: var(--ok); } .chip.Waiting { background: #fef3c7; color: var(--warn); }
+		/* One BOQ service */
+		.work { border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+		.work .top { display: flex; gap: 8px; align-items: flex-start; }
+		.work .name { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+		.work .top .x, .mat .x { border: 0; background: none; font-size: 22px; line-height: 1; color: var(--muted); cursor: pointer; padding: 2px 8px; }
+		.pick { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); cursor: pointer; }
+		.pick::after { content: "▾"; color: var(--muted); }
+		.pick.empty { color: var(--muted); border-color: #fcd34d; background: #fffbeb; }
+		.pick:disabled::after { content: ""; }
+		.mat { display: grid; grid-template-columns: 1fr 96px 34px; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+		.mat .avail { font-size: 13px; color: var(--muted); }
+		.two { display: flex; gap: 8px; margin-top: 10px; }
+		.two .add { margin: 0; }
+		.work .photos { margin-top: 10px; }
+		.add.big { border-style: solid; font-weight: 600; padding: 12px; background: #eff6ff; }
+		.pdf { display: flex; align-items: center; justify-content: center; height: 120px; font-weight: 700; color: var(--bad); background: #fef2f2; text-decoration: none; }
+		summary { font-weight: 600; font-size: 15px; cursor: pointer; }
+		/* Pick list */
+		.sheet { position: fixed; inset: 0; z-index: 20; background: rgba(15,23,42,.45); display: flex; align-items: flex-end; justify-content: center; }
+		.sheet .panel { background: #fff; width: 100%; max-width: 680px; max-height: 88vh; border-radius: 16px 16px 0 0; display: flex; flex-direction: column; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); }
+		.sheet .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+		.sheet .head h2 { font-size: 17px; margin: 0; }
+		.sheet .head button { border: 0; background: none; color: var(--brand); font: inherit; font-weight: 600; padding: 6px; cursor: pointer; }
+		.sheet .options { overflow-y: auto; margin-top: 8px; }
+		.option { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font: inherit; border: 0; border-bottom: 1px solid var(--line); background: #fff; color: var(--ink); padding: 12px 6px; cursor: pointer; }
+		.option span:first-child { overflow-wrap: anywhere; min-width: 0; }
+		.option .side { color: var(--muted); font-size: 13px; white-space: nowrap; }
+		.option.on { background: #eff6ff; font-weight: 600; }
+		@media (min-width: 700px) { .sheet { align-items: center; } .sheet .panel { border-radius: 16px; max-height: 80vh; } }
 	</style>
 </head>
 <body>
 	<header>
 		<h1 id="title">Site Daily Report</h1>
 		<div class="sub" id="subtitle"></div>
+		<nav class="steps" id="steps" hidden></nav>
 	</header>
 	<main id="app"><p class="muted">Loading…</p></main>
 	<div class="bar" id="bar" hidden>
 		<button id="save">Save</button>
-		<button id="submit" class="primary">Submit report</button>
+		<button id="next" class="primary">Next</button>
 	</div>
 	<div class="toast" id="toast"></div>
-	<datalist id="items"></datalist>
 
 	<script>
 	window.boot = {{ boot | tojson }};
@@ -71,7 +127,6 @@
 		const API = "/api/method/construction_management.dpr_bot.api.";
 		const $ = (sel) => document.querySelector(sel);
 		let report = null;
-		let itemIndex = {};
 
 		function el(tag, attrs, children) {
 			const node = document.createElement(tag);
@@ -125,6 +180,7 @@
 			const rows = await call("my_site_reports", {}, true);
 			const app = $("#app");
 			app.innerHTML = "";
+			if (boot.approves_attendance) app.append(el("a", { class: "card all-sites", href: "/site-attendance", text: "Attendance of all sites, project by project →" }));
 			if (!rows.length) {
 				app.append(el("div", { class: "card" }, el("p", { class: "muted", text: "No site report is waiting for you." })));
 				return;
@@ -133,7 +189,9 @@
 				el("div", { class: "card list" }, rows.map((r) =>
 					el("a", { href: "/site-report/" + encodeURIComponent(r.name) }, [
 						el("span", {}, [el("strong", { text: r.project_label }), el("div", { class: "muted", text: r.report_date_label })]),
-						el("span", { class: "chip " + r.status, text: r.status }),
+						r.waiting.length
+							? el("span", { class: "chip Waiting", text: "Approve " + r.waiting.map((p) => ({ attendance: "attendance", dpr: "DPR" })[p]).join(", ") })
+							: el("span", { class: "chip " + r.status, text: r.status === "Submitted" ? "Sent" : r.status }),
 					])
 				))
 			);
@@ -143,87 +201,442 @@
 		function numberField(key, label, hint) {
 			return el("div", {}, [
 				el("label", { for: key, text: label }),
-				el("input", { id: key, type: "number", inputmode: "numeric", min: "0", step: "1", value: report[key] ?? "", disabled: !report.can_edit }),
+				el("input", { id: key, type: "number", inputmode: "numeric", min: "0", step: "1", value: report[key] ?? "", disabled: !may.attendance }),
 				hint ? el("div", { class: "hint", text: hint }) : null,
 			]);
 		}
 
 		function textField(key, label, placeholder, rows) {
-			const area = el("textarea", { id: key, placeholder: placeholder || "", rows: rows || 3, disabled: !report.can_edit });
+			const area = el("textarea", { id: key, placeholder: placeholder || "", rows: rows || 3, disabled: !may.dpr });
 			area.value = report[key] || "";
 			return el("div", {}, [el("label", { for: key, text: label }), area]);
 		}
 
-		function boqRow(item) {
-			const qty = el("input", {
-				type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "Done today",
-				value: item.qty || "", class: "b-qty", disabled: !report.can_edit,
-			});
-			const row = el("div", { class: "stock" }, [
-				el("div", {}, [
-					el("div", { text: item.label }),
-					el("div", { class: "avail", text: "Balance " + item.balance_qty + " " + (item.unit || "") }),
-				]),
-				qty,
-			]);
-			row.dataset.boq = item.boq_item;
-			row.dataset.search = (item.label || "").toLowerCase();
-			return row;
-		}
+		// ------------------------------------------------------------ pick list (BOQ services, sites, materials, workers)
+		// options: [{ label, side, value }]. search(text) may fetch more. extra(text) may offer "use what I typed".
+		function openSheet({ title, options, selected, onPick, search, extra, multi }) {
+			const list = el("div", { class: "options", role: "listbox" });
+			const find = el("input", { type: "search", placeholder: "Search", "aria-label": "Search" });
+			const isOn = (o) => (multi ? selected.has(o.value) : selected === o.value);
+			const close = () => { sheet.remove(); document.removeEventListener("keydown", onKey); };
+			const onKey = (e) => { if (e.key === "Escape") close(); };
+			let timer, found = [];
 
-		function warehouseRow(item, used) {
-			const qty = el("input", {
-				type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "Used",
-				value: used && used.qty ? used.qty : "", class: "w-qty", disabled: !report.can_edit,
-			});
-			const row = el("div", { class: "stock" }, [
-				el("div", {}, [
-					el("div", { text: item.item_name || item.item_code }),
-					el("div", { class: "avail", text: "Available " + item.available_qty + " " + (item.uom || "") }),
-				]),
-				qty,
-			]);
-			row.dataset.code = item.item_code || "";
-			row.dataset.name = item.item_name || item.item_code || "";
-			row.dataset.uom = item.uom || "";
-			row.dataset.search = ((item.item_name || "") + " " + (item.item_code || "")).toLowerCase();
-			return row;
-		}
-
-		function materialLine(line) {
-			const name = el("input", { list: "items", placeholder: "Material", value: line.item_name || "", class: "m-name" });
-			name.dataset.code = line.item_code || "";
-			name.addEventListener("input", () => onItemInput(name));
-			const qty = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "Qty", value: line.qty || "", class: "m-qty" });
-			const uom = el("input", { placeholder: "Unit", value: line.uom || "", class: "m-uom" });
-			const row = el("div", { class: "line" }, [name, qty, uom]);
-			row.append(el("button", { class: "x", type: "button", title: "Remove", text: "×", onclick: () => row.remove() }));
-			return row;
-		}
-
-		let searchTimer;
-		function onItemInput(input) {
-			const picked = itemIndex[input.value];
-			if (picked) {
-				input.dataset.code = picked.item_code;
-				const uom = input.parentElement.querySelector(".m-uom");
-				if (uom && !uom.value) uom.value = picked.stock_uom || "";
-				return;
-			}
-			input.dataset.code = "";
-			clearTimeout(searchTimer);
-			const txt = input.value.trim();
-			if (txt.length < 2) return;
-			searchTimer = setTimeout(async () => {
-				const rows = await call("search_items", { txt }, true).catch(() => []);
-				const list = $("#items");
+			function draw() {
+				const words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+				const known = options.filter((o) => words.every((w) => (o.label + " " + (o.search || "")).toLowerCase().includes(w)));
+				const more = found.filter((o) => !options.some((k) => k.value === o.value));
+				const typed = extra && find.value.trim() ? extra(find.value.trim()) : null;
 				list.innerHTML = "";
-				for (const r of rows) {
-					const label = r.item_name + (r.item_name !== r.item_code ? " (" + r.item_code + ")" : "");
-					itemIndex[label] = r;
-					list.append(el("option", { value: label }));
+				list.append(...[...known, ...more].slice(0, 200).map((o) => {
+					const row = el("button", { class: "option" + (isOn(o) ? " on" : ""), type: "button", role: "option", "aria-selected": String(isOn(o)) }, [
+						el("span", { text: (multi ? (isOn(o) ? "☑ " : "☐ ") : "") + o.label }),
+						el("span", { class: "side", text: o.side || "" }),
+					]);
+					row.addEventListener("click", () => {
+						if (!multi) { close(); return onPick(o); }
+						selected.has(o.value) ? selected.delete(o.value) : selected.add(o.value);
+						onPick(selected, o);
+						draw();
+					});
+					return row;
+				}));
+				if (typed) list.append(el("button", { class: "option", type: "button", text: typed.label, onclick: () => { close(); typed.pick(); } }));
+				if (!list.children.length) list.append(el("p", { class: "muted", text: search && !words.length ? "Type a name to search." : "Nothing found." }));
+			}
+
+			find.addEventListener("input", () => {
+				draw();
+				if (!search) return;
+				clearTimeout(timer);
+				const text = find.value.trim();
+				found = [];
+				if (text.length < 2) return;
+				timer = setTimeout(async () => {
+					const rows = await search(text).catch(() => []);
+					if (find.value.trim() !== text) return;
+					found = rows;
+					draw();
+				}, 250);
+			});
+
+			const sheet = el("div", { class: "sheet", role: "dialog", "aria-label": title }, el("div", { class: "panel" }, [
+				el("div", { class: "head" }, [el("h2", { text: title }), el("button", { type: "button", text: multi ? "Done" : "Close", onclick: close })]),
+				options.length > 7 || search || extra ? find : null,
+				list,
+			]));
+			sheet.addEventListener("click", (e) => { if (e.target === sheet) close(); });
+			document.addEventListener("keydown", onKey);
+			document.body.append(sheet);
+			draw();
+			if (search && !options.length) find.focus();
+		}
+
+		// ------------------------------------------------------------ attendance
+		const DAY = "Day", NIGHT = "Night";
+		let shift = DAY;
+		const may = { attendance: false, dpr: false };
+		const inShift = (status) => report.workers.filter((w) => w.shift === shift && (!status || w.status === status));
+		// One entry per person: someone on both shifts counts once
+		const present = () => [...new Map(report.workers.filter((w) => w.status === "Present").map((w) => [w.employee, w])).values()];
+		const siteLabel = (name) => (report.projects.find((p) => p.name === name) || { label: name }).label;
+		const attendanceBox = el("div", { id: "attendance" });
+
+		function setStatus(w, status) {
+			if (status === "Moved") return pickMove(w);
+			w.status = status;
+			w.moved_to = null;
+			drawAttendance();
+		}
+
+		function pickMove(w) {
+			openSheet({
+				title: "Moved to which site?", selected: w.moved_to,
+				options: report.projects.map((p) => ({ label: p.label, value: p.name })),
+				onPick: (o) => { w.status = "Moved"; w.moved_to = o.value; drawAttendance(); },
+			});
+		}
+
+		function personCard(w) {
+			const own = [w.time_in && "in " + w.time_in, w.time_out && "out " + w.time_out].filter(Boolean).join(", ");
+			const there = w.status === "Absent" && (report.elsewhere[w.employee] || []);
+			const about = [w.designation, own, w.moved_from && "from " + siteLabel(w.moved_from), there && there.length ? "present at " + there.map(siteLabel).join(", ") : ""];
+			const button = {
+				Present: ["Absent", () => setStatus(w, "Absent")],
+				Absent: ["Present", () => setStatus(w, "Present")],
+				Moved: ["To " + siteLabel(w.moved_to), () => pickMove(w)],
+			}[w.status];
+			const card = el("div", { class: "person", draggable: may.attendance ? "true" : null }, [
+				// Not a <button>: browsers do not start a drag on one
+				el("div", {
+					class: "who", role: may.attendance ? "button" : null, tabindex: may.attendance ? "0" : null,
+					onclick: () => may.attendance && personSheet(w),
+					onkeydown: (e) => { if (may.attendance && e.key === "Enter") personSheet(w); },
+				}, [
+					document.createTextNode(w.employee_name),
+					el("small", { text: about.filter(Boolean).join(" · ") }),
+				]),
+				el("button", { class: "act", type: "button", disabled: !may.attendance, text: button[0], "aria-label": w.employee_name + ": " + button[0], onclick: button[1] }),
+			]);
+			card.addEventListener("dragstart", (e) => { dragged = w; e.dataTransfer.setData("text/plain", w.employee); e.dataTransfer.effectAllowed = "move"; });
+			card.addEventListener("dragend", () => (dragged = null));
+			return card;
+		}
+
+		let dragged = null;
+		function zone(status, cards) {
+			const box = el("div", { class: "zone " + status }, [el("h3", { text: status + " (" + cards.count + ")" }), ...cards.nodes]);
+			box.addEventListener("dragover", (e) => { if (dragged) { e.preventDefault(); box.classList.add("over"); } });
+			box.addEventListener("dragleave", () => box.classList.remove("over"));
+			box.addEventListener("drop", (e) => {
+				e.preventDefault();
+				box.classList.remove("over");
+				const w = dragged;
+				dragged = null;
+				if (w && w.status !== status) setStatus(w, status);
+			});
+			return box;
+		}
+
+		// Tap a name: own times, moved, remove
+		function personSheet(w) {
+			const time = (key, label) => {
+				const input = el("input", { type: "time", value: w[key], "aria-label": label });
+				input.addEventListener("input", () => (w[key] = input.value));
+				return el("div", {}, [el("label", { text: label }), input]);
+			};
+			const close = () => { sheet.remove(); drawAttendance(); };
+			const sheet = el("div", { class: "sheet", role: "dialog", "aria-label": w.employee_name }, el("div", { class: "panel" }, [
+				el("div", { class: "head" }, [el("h2", { text: w.employee_name }), el("button", { type: "button", text: "Done", onclick: close })]),
+				w.status === "Present" ? el("div", {}, [
+					el("div", { class: "hint", text: "Only if different from the site time." }),
+					el("div", { class: "grid" }, [time("time_in", "In"), time("time_out", "Out")]),
+				]) : null,
+				...["Present", "Absent", "Moved"].filter((x) => x !== w.status || x === "Moved").map((x) => el("button", {
+					class: "option", type: "button", text: { Present: "Mark present", Absent: "Mark absent", Moved: "Moved to another site…" }[x],
+					onclick: () => { close(); setStatus(w, x); },
+				})),
+				!w.on_roster || w.shift === NIGHT ? el("button", { class: "option", type: "button", text: "Remove from this shift", onclick: () => {
+					report.workers = report.workers.filter((x) => x !== w); close();
+				} }) : null,
+			]));
+			sheet.addEventListener("click", (e) => { if (e.target === sheet) close(); });
+			document.body.append(sheet);
+		}
+
+		function addPeople() {
+			const here = new Set(inShift().map((w) => w.employee));
+			const others = [...new Map(report.workers.filter((w) => !here.has(w.employee)).map((w) => [w.employee, w])).values()];
+			const option = (e) => ({ label: e.employee_name, side: e.designation || e.employee, value: e.employee, search: e.employee, person: e });
+			openSheet({
+				title: "Add person, " + shift.toLowerCase() + " shift", multi: true, selected: new Set(),
+				options: others.map(option),
+				search: async (txt) => (await call("search_workers", { name: report.name, txt }, true)).filter((e) => !here.has(e.employee)).map(option),
+				onPick: (chosen, o) => {
+					if (chosen.has(o.value)) {
+						report.workers.push({
+							employee: o.value, employee_name: o.person.employee_name, designation: o.person.designation || "",
+							shift, status: "Present", moved_to: null, moved_from: null, time_in: "", time_out: "", on_roster: 0,
+						});
+					} else report.workers = report.workers.filter((w) => !(w.employee === o.value && w.shift === shift));
+					drawAttendance();
+				},
+			});
+		}
+
+		function externalCard() {
+			const total = Math.max(report.external_workers || 0, 0);
+			const count = Number(report.subcontractor_workers) || 0;
+			if (!total && !count && !may.attendance) return null;
+			const step = (by) => () => { report.subcontractor_workers = Math.max(count + by, 0); drawAttendance(); };
+			return el("div", { class: "person external" }, [
+				el("div", { class: "who" }, [document.createTextNode("Subcontractor"), el("small", { text: report.external_names || "Workers without an employee record" })]),
+				may.attendance ? el("button", { class: "act round", type: "button", text: "−", "aria-label": "One less subcontractor worker", onclick: step(-1) }) : null,
+				el("strong", { id: "external-count", text: total ? count + " of " + total : String(count) }),
+				may.attendance ? el("button", { class: "act round", type: "button", text: "+", "aria-label": "One more subcontractor worker", onclick: step(1) }) : null,
+			]);
+		}
+
+		function siteTime(key, label) {
+			const input = el("input", { type: "time", id: key, value: report[key], disabled: !may.attendance });
+			input.addEventListener("input", () => (report[key] = input.value));
+			return el("div", {}, [el("label", { for: key, text: label + " *" }), input]);
+		}
+
+		function drawAttendance() {
+			const night = report.workers.some((w) => w.shift === NIGHT);
+			const external = shift === DAY ? externalCard() : null;
+			const list = (status) => {
+				const people = inShift(status);
+				const plus = status === "Present" && external;
+				return zone(status, {
+					count: people.length + (plus ? Number(report.subcontractor_workers) || 0 : 0),
+					nodes: [...people.map(personCard), plus].filter(Boolean),
+				});
+			};
+			const lower = shift.toLowerCase();
+			attendanceBox.innerHTML = "";
+			attendanceBox.append(...[
+				el("div", { class: "shifts" }, [DAY, NIGHT].map((x) => el("button", {
+					class: x === shift ? "on" : "", type: "button", "aria-pressed": String(x === shift),
+					text: x === DAY ? "Day shift" : night || shift === NIGHT ? "Night shift" : "+ Night",
+					onclick: () => { shift = x; drawAttendance(); },
+				}))),
+				!inShift().length ? el("div", { class: "hint", text: shift === NIGHT ? "Nobody on the night shift." : report.has_roster ? "The roster has no names." : "No Daily Roster for this day." }) : null,
+				list("Present"),
+				may.attendance ? el("div", { class: "hint", text: "Drag a card, or tap its button. Tap a name to set a different time." }) : null,
+				list("Absent"),
+				list("Moved"),
+				may.attendance ? el("button", { class: "link", id: "add-person", type: "button", text: "+ Add person", onclick: addPeople }) : null,
+				el("div", { class: "grid" }, [siteTime(lower + "_in", "Site in"), siteTime(lower + "_out", "Site out")]),
+				!report.workers.length ? boundNumber("labour_worked", "Labour worked *") : null,
+			].filter(Boolean));
+			drawWork();
+			drawSummary();
+		}
+
+		// Redrawing keeps what was typed
+		function boundNumber(key, label, hint) {
+			const box = numberField(key, label, hint);
+			box.querySelector("input").addEventListener("input", (e) => (report[key] = e.target.value));
+			return box;
+		}
+
+		// ------------------------------------------------------------ work done: one card per BOQ service
+		let lines = [];
+		const lineKey = (boqItem, site) => boqItem + "|" + (site || "");
+		const stockOf = (code) => (report.warehouse_items || []).find((i) => i.item_code === code);
+
+		function readLines() {
+			const editingDraft = report.can_edit;
+			lines = report.work_items.map((w) => {
+				const key = lineKey(w.boq_item, w.project_site);
+				const mine = (row) => row.boq_item && lineKey(row.boq_item, row.project_site) === key;
+				const line = {
+					boq_item: w.boq_item, label: w.label, unit: w.unit, site: w.project_site, qty: w.qty || "",
+					dpr: w.dpr, dpr_existing: w.dpr_existing, dpr_note: w.dpr_note, approved: w.approved,
+					workers: w.workers.length && w.workers.length < present().length ? new Set(w.workers) : null,
+					materials: report.materials.filter((m) => m.source !== "Issued in ERP" && mine(m)).map((m) => ({ ...m })),
+					photos: el("div", { class: "photos" }, report.photos.filter(mine).map(photoTile)),
+				};
+				if (editingDraft) addUsual(line);
+				return line;
+			});
+		}
+
+		function addUsual(line) {
+			for (const m of report.usual_materials[line.boq_item] || []) {
+				if (!line.materials.some((x) => x.item_code === m.item_code)) line.materials.push({ ...m, qty: "" });
+			}
+		}
+
+		function newLine(item, site) {
+			const line = {
+				boq_item: item.boq_item, label: item.label, unit: item.unit, qty: "", workers: null, materials: [],
+				site: site || (report.sites.length === 1 ? report.sites[0].name : null), photos: el("div", { class: "photos" }),
+			};
+			addUsual(line);
+			lines.push(line);
+			drawWork();
+			if (!site) workBox.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
+		}
+
+		function sameAsLast() {
+			for (const last of report.last_lines) {
+				const item = report.boq_items.find((i) => i.boq_item === last.boq_item);
+				if (item) newLine(item, last.project_site);
+			}
+		}
+
+		const workBox = el("div", { id: "work-lines" });
+		function drawWork() {
+			workBox.innerHTML = "";
+			workBox.append(...lines.map(workCard));
+			const same = $("#same-as-last");
+			if (same) same.hidden = lines.length > 0;
+		}
+
+		const progressOf = (boqItem) => report.boq_progress[boqItem] || { total: 0, done: 0, balance: 0 };
+		const nice = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+		function boqOptions() {
+			const count = {};
+			for (const i of report.boq_items) count[i.label] = (count[i.label] || 0) + 1;
+			return report.boq_items.map((i) => ({
+				label: i.label + (count[i.label] > 1 && i.bill ? " · " + i.bill : ""), side: "Bal. " + progressOf(i.boq_item).balance + " " + (i.unit || ""), value: i.boq_item, search: i.boq_item, item: i,
+			}));
+		}
+
+		function workCard(line) {
+			const progress = progressOf(line.boq_item);
+			const locked = !may.dpr || line.approved;
+			const item = report.boq_items.find((i) => i.boq_item === line.boq_item) || {};
+			const site = report.sites.find((s) => s.name === line.site);
+			const everyone = present();
+			// Someone marked absent later is no longer on the line
+			const team = everyone.filter((w) => !line.workers || line.workers.has(w.employee));
+
+			const qty = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "0", value: line.qty, class: "qty", disabled: locked, "aria-label": "Quantity done today" });
+			const balance = el("div", { class: "hint" });
+			const showBalance = () => {
+				const over = Number(line.qty) > progress.balance;
+				balance.textContent = "BOQ " + nice(progress.total) + " | Done " + nice(progress.done) + " | Balance " + nice(progress.balance) + (over ? ". More than the balance, please check." : "");
+				balance.classList.toggle("over-balance", over);
+			};
+			qty.addEventListener("input", () => { line.qty = qty.value; showBalance(); drawSummary(); });
+			showBalance();
+
+			const picker = fileButton(line.photos, true);
+			return el("div", { class: "work" }, [
+				el("div", { class: "top" }, [
+					el("div", { class: "name" }, [
+						document.createTextNode(line.label),
+						item.bill && report.boq_items.some((i) => i !== item && i.label === item.label) ? el("div", { class: "muted", text: item.bill }) : null,
+					]),
+					locked ? null : el("button", { class: "x", type: "button", title: "Remove", "aria-label": "Remove " + line.label, text: "×", onclick: () => {
+						if ((line.qty || line.photos.children.length) && !confirm("Remove this BOQ service from the report?")) return;
+						lines = lines.filter((l) => l !== line); drawWork();
+					} }),
+				]),
+				el("div", { class: "grid" }, [
+					report.sites.length ? el("div", {}, [
+						el("label", { text: "Site *" }),
+						el("button", { class: "pick" + (site ? "" : " empty"), type: "button", disabled: locked, text: site ? site.label : "Select site", onclick: () => pickSite(line) }),
+					]) : null,
+					el("div", {}, [el("label", { text: "Done today" + (line.unit ? " (" + line.unit + ")" : "") + " *" }), qty]),
+				]),
+				report.dpr_status === "Approved" ? null : balance,
+				line.dpr_note ? el("div", { class: "note", text: line.dpr_note }) : null,
+				line.dpr && !line.dpr_note && may.approve ? el("div", { class: "note ok", text: line.approved ? line.dpr + " is approved" : "Draft " + line.dpr + " is ready" }) : null,
+				everyone.length ? el("div", {}, [
+					el("label", { text: "Labour" }),
+					el("button", { class: "pick", type: "button", disabled: locked,
+						text: team.length === everyone.length ? "All " + everyone.length + " present workers" : team.length + " of " + everyone.length + " present workers",
+						onclick: () => openSheet({
+							title: "Labour on this work", multi: true,
+							options: everyone.map((w) => ({ label: w.employee_name, side: w.employee, value: w.employee })),
+							selected: new Set(team.map((w) => w.employee)),
+							onPick: (chosen) => {
+								if (!chosen.size) toast("Keep at least one worker", true);
+								line.workers = chosen.size && chosen.size < everyone.length ? new Set(chosen) : null;
+								drawWork();
+							},
+						}) }),
+				]) : null,
+				el("label", { text: "Material used" }),
+				...line.materials.map((m) => materialRow(m, () => { line.materials = line.materials.filter((x) => x !== m); drawWork(); }, locked)),
+				line.materials.length ? null : el("div", { class: "hint", text: "No material selected" }),
+				locked ? null : el("div", { class: "two" }, [
+					el("button", { class: "add", type: "button", text: "+ Material", onclick: () => pickMaterial(line.materials, drawWork) }),
+					el("button", { class: "add", type: "button", text: "📎 Attachment", onclick: () => picker.click() }),
+				]),
+				picker,
+				line.photos,
+			]);
+		}
+
+		function pickSite(line) {
+			const choose = (name) => {
+				if (lines.some((l) => l !== line && l.boq_item === line.boq_item && l.site === name)) {
+					return toast("This BOQ service is already entered for that site", true);
 				}
-			}, 250);
+				line.site = name; drawWork();
+			};
+			openSheet({
+				title: "Select site", selected: line.site,
+				options: report.sites.map((s) => ({ label: s.label, value: s.name })),
+				onPick: (o) => choose(o.value),
+				extra: (txt) => report.sites.some((s) => s.label.toLowerCase() === txt.toLowerCase()) ? null : {
+					label: "+ Add “" + txt + "” as a new site",
+					pick: async () => {
+						try {
+							const added = await call("add_site", { name: report.name, site_name: txt });
+							if (!report.sites.some((s) => s.name === added.name)) report.sites.unshift(added);
+							choose(added.name);
+						} catch (e) { toast(e.message, true); }
+					},
+				},
+			});
+		}
+
+		function pickMaterial(materials, done) {
+			const add = (m) => {
+				if (!materials.some((x) => (x.item_code || x.item_name) === (m.item_code || m.item_name))) materials.push({ ...m, qty: "" });
+				done();
+			};
+			openSheet({
+				title: "Select material",
+				options: (report.warehouse_items || []).map((i) => ({ label: i.item_name, side: i.available_qty + " " + i.uom, value: i.item_code, search: i.item_code, uom: i.uom })),
+				search: async (txt) => (await call("search_items", { txt }, true)).map((i) => ({ label: i.item_name, side: "not in site stock", value: i.item_code, uom: i.stock_uom })),
+				onPick: (o) => add({ item_code: o.value, item_name: o.label, uom: o.uom }),
+				extra: (txt) => ({ label: "Not in the list: use “" + txt + "”", pick: () => add({ item_code: null, item_name: txt, uom: "" }) }),
+			});
+		}
+
+		function materialRow(m, remove, locked = !may.dpr) {
+			const stock = stockOf(m.item_code);
+			const qty = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: m.uom || "Qty", value: m.qty || "", disabled: locked, "aria-label": "Quantity of " + m.item_name });
+			qty.addEventListener("input", () => (m.qty = qty.value));
+			const notes = [stock ? "Stock " + stock.available_qty + " " + (m.uom || "") : m.item_code ? "Not in site stock" : null, m.last_qty ? "last time " + m.last_qty : null];
+			return el("div", { class: "mat" }, [
+				el("div", {}, [el("div", { text: m.item_name || m.item_code }), el("div", { class: "avail", text: notes.filter(Boolean).join(" · ") })]),
+				qty,
+				!locked ? el("button", { class: "x", type: "button", title: "Remove", "aria-label": "Remove " + m.item_name, text: "×", onclick: remove }) : null,
+			]);
+		}
+
+		function fileButton(grid, files) {
+			const picker = el("input", { type: "file", accept: files ? "image/*,application/pdf" : "image/*", multiple: true, hidden: true });
+			picker.addEventListener("change", async () => { await uploadPhotos([...picker.files], grid); picker.value = ""; });
+			return picker;
+		}
+
+		// Material that belongs to no BOQ service
+		let otherMaterials = [];
+		const otherBox = el("div", { id: "other-materials" });
+		function drawOther() {
+			otherBox.innerHTML = "";
+			otherBox.append(...otherMaterials.map((m) => materialRow(m, () => { otherMaterials = otherMaterials.filter((x) => x !== m); drawOther(); })));
 		}
 
 		function overheadLine(line) {
@@ -240,13 +653,19 @@
 				? API + "site_photo?" + new URLSearchParams({ name: report.name, file: photo.file })
 				: photo.image);
 			const caption = el("input", { placeholder: "Caption", value: photo.caption || "" });
-			const tile = el("div", { class: "photo" }, [el("img", { src, alt: photo.caption || "Site photo", loading: "lazy" }), caption]);
+			const tile = el("div", { class: "photo" }, [
+				/\.pdf$/i.test(photo.image)
+					? el("a", { class: "pdf", href: src, target: "_blank", rel: "noopener", text: "PDF" })
+					: el("img", { src, alt: photo.caption || "Site photo", loading: "lazy" }),
+				caption,
+			]);
 			tile.dataset.image = photo.image;
-			if (report.can_edit) tile.append(el("button", { class: "x", type: "button", text: "×", title: "Remove", onclick: () => tile.remove() }));
+			if (may.dpr) tile.append(el("button", { class: "x", type: "button", text: "×", title: "Remove", onclick: () => tile.remove() }));
 			return tile;
 		}
 
 		async function uploadPhotos(files, grid) {
+			if (files.length) toast("Uploading…");
 			for (const file of files) {
 				const form = new FormData();
 				form.append("name", report.name);
@@ -262,65 +681,92 @@
 			}
 		}
 
+		const time = (v) => v || null;
 		function collect() {
 			const data = {};
-			for (const key of ["staff_on_site", "labour_worked", "subcontractor_workers"]) data[key] = $("#" + key).value;
-			for (const key of ["equipment_used", "plan_for_tomorrow", "blockers", "needs_from_office"]) data[key] = $("#" + key).value;
-			if ($("#work_done")) data.work_done = $("#work_done").value;
-			if ($("#boq-work")) {
-				data.work_items = [...document.querySelectorAll("#boq-work .stock")].map((row) => ({
-					boq_item: row.dataset.boq,
-					qty: row.querySelector(".b-qty").value,
+			const value = (keys) => { for (const key of keys) if ($("#" + key)) data[key] = $("#" + key).value; };
+			if (may.attendance) {
+				value(["staff_on_site"]);
+				if (!report.workers.length) data.labour_worked = report.labour_worked;
+				data.subcontractor_workers = report.subcontractor_workers;
+				for (const key of ["day_in", "day_out", "night_in", "night_out"]) data[key] = time(report[key]);
+				data.workers = report.workers.map((w) => ({
+					employee: w.employee, shift: w.shift, status: w.status, moved_to: w.moved_to, time_in: time(w.time_in), time_out: time(w.time_out),
 				}));
 			}
-			data.materials = [
-				...[...document.querySelectorAll("#warehouse-stock .stock")].map((row) => ({
-					item_name: row.dataset.name,
-					item_code: row.dataset.code,
-					qty: row.querySelector(".w-qty").value,
-					uom: row.dataset.uom,
-				})),
-				...[...document.querySelectorAll("#materials .line")].map((row) => ({
-					item_name: row.querySelector(".m-name").value,
-					item_code: row.querySelector(".m-name").dataset.code || null,
-					qty: row.querySelector(".m-qty").value,
-					uom: row.querySelector(".m-uom").value,
-				})),
-			];
-			data.overheads = [...document.querySelectorAll("#overheads .line")].map((row) => ({
-				category: row.querySelector(".o-cat").value,
-				description: row.querySelector(".o-desc").value,
-				amount: row.querySelector(".o-amount").value,
-			}));
-			data.answers = {};
-			for (const area of document.querySelectorAll("#questions textarea")) data.answers[area.dataset.key] = area.value;
-			data.photos = [...document.querySelectorAll("#photos .photo")].map((tile) => ({
-				image: tile.dataset.image,
-				caption: tile.querySelector("input").value,
-			}));
+			if (may.dpr) {
+				value(["remarks", "equipment_used", "plan_for_tomorrow", "blockers", "needs_from_office", "work_done"]);
+				const here = present().map((w) => w.employee);
+				const place = (l) => ({ boq_item: l.boq_item, project_site: l.site });
+				const tiles = (grid, extra) => [...grid.children].map((t) => ({ image: t.dataset.image, caption: t.querySelector("input").value, ...extra }));
+				if (report.boq_items.length) {
+					data.work_items = lines.map((l) => ({ ...place(l), qty: l.qty, dpr: l.dpr, workers: here.filter((e) => !l.workers || l.workers.has(e)) }));
+				}
+				data.materials = [...lines.flatMap((l) => l.materials.map((m) => ({ ...m, ...place(l) }))), ...otherMaterials];
+				data.photos = [...lines.flatMap((l) => tiles(l.photos, place(l))), ...tiles($("#photos"))];
+				data.overheads = [...document.querySelectorAll("#overheads .line")].map((row) => ({
+					category: row.querySelector(".o-cat").value,
+					description: row.querySelector(".o-desc").value,
+					amount: row.querySelector(".o-amount").value,
+				}));
+			}
+			const answers = {};
+			for (const area of document.querySelectorAll("#questions textarea")) answers[area.dataset.key] = area.value;
+			if (Object.keys(answers).length) data.answers = answers;
 			return data;
+		}
+
+		// ------------------------------------------------------------ check and send
+		const summaryBox = el("div", { id: "summary" });
+		function drawSummary() {
+			const who = (part, fallback) => (report.approvers[part].join(", ") || fallback);
+			const count = (status) => report.workers.filter((w) => w.status === status).length;
+			const outside = Number(report.subcontractor_workers) || 0;
+			const box = (title, text, status, by) => el("div", { class: "sum" }, [
+				el("div", { class: "muted" }, [el("span", { text: title }), status ? el("span", { class: "chip " + status, text: status === "Approved" ? "Approved" + (by ? " by " + by : "") : "Waiting for approval" }) : null]),
+				...[].concat(text).map((t) => el("div", { text: t })),
+			]);
+			const used = {};
+			for (const m of [...lines.flatMap((l) => l.materials), ...otherMaterials]) {
+				if (!Number(m.qty)) continue;
+				const key = m.item_code || m.item_name;
+				used[key] = used[key] || { name: m.item_name, uom: m.uom || "", qty: 0 };
+				used[key].qty += Number(m.qty);
+			}
+			const work = lines.map((l) => l.label + (l.site ? " (" + ((report.sites.find((s) => s.name === l.site) || {}).label || "") + ")" : "") + ": " + (l.qty || "no quantity") + " " + (l.unit || ""));
+			summaryBox.innerHTML = "";
+			summaryBox.append(
+				box("Attendance, goes to " + who("attendance", "HR"), (count("Present") + outside) + " present, " + count("Absent") + " absent, " + count("Moved") + " moved", report.attendance_status, report.attendance_by),
+				box("Hours and overtime", "Entered by HR, as now"),
+				box("Work done, goes to " + who("dpr", "the project coordinator"), work.length ? work : [report.boq_items.length ? "No BOQ item yet" : "Written report"], report.dpr_status, report.dpr_by),
+				box("Materials", Object.values(used).length ? Object.values(used).map((m) => nice(m.qty) + " " + m.uom + " " + m.name) : "None"),
+			);
 		}
 
 		function render() {
 			$("#title").textContent = report.project_label;
 			const sub = $("#subtitle");
 			sub.innerHTML = "";
-			sub.append(
+			sub.append(...[
 				el("span", { text: report.report_date_label }),
-				el("span", { class: "chip " + report.status, text: report.status }),
+				el("span", { class: "chip " + report.status, text: report.status === "Submitted" ? "Sent" : report.status }),
 				report.status === "Pending" ? el("span", { text: "Please submit before " + report.deadline }) : null,
 				report.submitted_by ? el("span", { text: "by " + report.submitted_by }) : null,
-			);
+			].filter(Boolean));
 
+			may.attendance = report.can_edit || report.approve_attendance;
+			may.dpr = report.can_edit || report.approve_dpr;
+			may.approve = report.approve_attendance || report.approve_dpr;
 			const app = $("#app");
 			app.innerHTML = "";
+			const pages = [el("section", {}), el("section", {}), el("section", {})];
 
 			const questions = report.checks.filter((c) => c.question);
 			if (questions.length) {
 				app.append(el("div", { class: "card flags", id: "questions" }, [
 					el("h2", { text: "Questions from the DPR Assistant" }),
 					...questions.map((c, i) => {
-						const answer = el("textarea", { rows: 2, placeholder: "Your answer", disabled: !report.can_edit });
+						const answer = el("textarea", { rows: 2, placeholder: "Your answer" });
 						answer.value = c.answer || "";
 						answer.dataset.key = c.key;
 						const notes = {
@@ -335,6 +781,10 @@
 							notes[c.answer_status] ? el("div", { class: "muted", text: "⚠️ " + notes[c.answer_status] }) : null,
 						]);
 					}),
+					report.status === "Submitted" ? el("button", { class: "add", type: "button", text: "Send answers", onclick: () => {
+						const { answers } = collect();
+						send("save_site_report", "Answers sent", { answers });
+					} }) : null,
 				]));
 			}
 			const warnings = report.checks.filter((c) => !c.question && c.severity === "Warning");
@@ -345,102 +795,157 @@
 				]));
 			}
 
-			app.append(el("div", { class: "card" }, [
-				el("h2", { text: "Manpower" }),
-				el("label", { text: "Workers on the Daily Roster" }),
-				el("div", { class: "ro", text: report.roster ? String(report.roster_workers) : "No roster entered for today" }),
-				el("div", { class: "grid" }, [
-					numberField("labour_worked", "Labour worked *", "Labourers who actually worked"),
-					numberField("subcontractor_workers", "Subcontractor workers"),
-				]),
-				numberField("staff_on_site", "Staff on site", "Engineers, supervisors, foremen"),
-				textField("equipment_used", "Equipment used", "e.g. 1 boom lift, 2 scaffolding sets", 2),
+			if (report.can_edit && !report.manpower_saved && !report.subcontractor_workers && report.external_workers) {
+				report.subcontractor_workers = report.external_workers;
+			}
+			readLines();
+			const lineKeys = new Set(report.boq_items.length ? lines.map((l) => lineKey(l.boq_item, l.site)) : []);
+			const loose = (row) => !row.boq_item || !lineKeys.has(lineKey(row.boq_item, row.project_site));
+			const people = [report.engineer_name && "Engineer: " + report.engineer_name, report.foreman_name && "Foreman: " + report.foreman_name].filter(Boolean).join(" | ");
+			pages[0].append(el("div", { class: "card" }, [
+				el("h2", { text: "Attendance" }),
+				people ? el("p", { class: "muted", text: people }) : null,
+				attendanceBox,
+				checkinBox(),
 			]));
-
-			const boqItems = report.boq_items || [];
-			const boqList = el("div", { id: "boq-work" }, boqItems.map(boqRow));
-			const boqFilter = el("input", { id: "boq-filter", type: "search", placeholder: "Find a BOQ item" });
-			boqFilter.addEventListener("input", () => {
-				const query = boqFilter.value.trim().toLowerCase();
-				for (const row of boqList.querySelectorAll(".stock")) row.hidden = Boolean(query) && !row.dataset.search.includes(query);
-			});
-			app.append(el("div", { class: "card" }, [
-				el("h2", { text: "Work done" }),
-				boqItems.length
-					? el("div", { class: "hint", text: "Enter today's completed quantity for each BOQ item worked on." })
-					: null,
-				boqItems.length > 8 ? boqFilter : null,
-				boqItems.length ? boqList : textField("work_done", "Work done today *", "Areas, floors, activities and quantities completed today", 4),
-				textField("plan_for_tomorrow", "Plan for tomorrow", "", 2),
+			pages[1].append(el("div", { class: "card" }, [
+				el("h2", { text: "DPR" }),
+				...(report.boq_items.length ? [
+					may.dpr && report.last_lines.length ? el("button", { class: "link", id: "same-as-last", type: "button", text: "Same as last DPR", onclick: sameAsLast }) : null,
+					workBox,
+					may.dpr ? el("button", { class: "add big", id: "add-boq", type: "button", text: "+ Select BOQ service", onclick: () => openSheet({
+						title: "Select BOQ service", options: boqOptions(), onPick: (o) => newLine(o.item),
+					}) }) : null,
+				] : [textField("work_done", "What was done *", "Areas, floors, activities and quantities completed today", 4)]),
 			]));
 
 			const erp = report.materials.filter((m) => m.source === "Issued in ERP");
-			const site = report.materials.filter((m) => m.source !== "Issued in ERP");
-			const warehouseItems = report.warehouse_items || [];
-			const warehouseCodes = new Set(warehouseItems.map((item) => item.item_code));
-			const usedByCode = {};
-			for (const line of site) if (line.item_code) usedByCode[line.item_code] = line;
-			const extra = site.filter((line) => !line.item_code || !warehouseCodes.has(line.item_code));
-			const materials = el("div", { id: "materials" }, extra.map(materialLine));
-			const stock = el("div", { id: "warehouse-stock" }, warehouseItems.map((item) => warehouseRow(item, usedByCode[item.item_code])));
-			const filter = el("input", { id: "stock-filter", type: "search", placeholder: "Find a material" });
-			filter.addEventListener("input", () => {
-				const query = filter.value.trim().toLowerCase();
-				for (const row of stock.querySelectorAll(".stock")) row.hidden = Boolean(query) && !row.dataset.search.includes(query);
-			});
-			app.append(el("div", { class: "card" }, [
-				el("h2", { text: "Material consumed" }),
+			otherMaterials = report.materials.filter((m) => m.source !== "Issued in ERP" && loose(m)).map((m) => ({ ...m }));
+			drawOther();
+			pages[2].append(el("div", { class: "card" }, [
+				el("h2", { text: report.can_edit ? "Check and send" : "Summary" }),
+				summaryBox,
+				textField("remarks", "Remarks (optional)", "Type here", 2),
+			]));
+			const overheads = el("div", { id: "overheads" }, report.overheads.map(overheadLine));
+			const grid = el("div", { id: "photos", class: "photos" }, report.photos.filter(loose).map(photoTile));
+			const picker = fileButton(grid, true);
+			const filled = otherMaterials.length || report.overheads.length || grid.children.length
+				|| report.equipment_used || report.plan_for_tomorrow || report.needs_from_office;
+
+			pages[2].append(el("div", { class: "card" }, [
+				el("h2", { text: "Any problem on site?" }),
+				textField("blockers", "Leave empty if there is none", "Anything stopping or slowing work", 2),
+			]));
+
+			pages[2].append(el("details", { class: "card", open: Boolean(filled) }, [
+				el("summary", { text: "More (optional): other material, overheads, photos, tomorrow" }),
 				erp.length ? el("div", {}, [
-					el("div", { class: "muted", text: "Issued in the ERP today" }),
+					el("label", { text: "Material issued in the ERP today" }),
 					...erp.map((m) => el("div", { class: "erp" }, [el("span", { text: m.item_name || m.item_code }), el("span", { text: m.qty + " " + (m.uom || "") })])),
 				]) : null,
-				report.warehouse
-					? el("div", { class: "hint", text: warehouseItems.length ? "Items in " + report.warehouse + " on this date. Enter the quantity used." : "No material was in " + report.warehouse + " on this date." })
-					: el("div", { class: "hint", text: "This project has no warehouse. Add the material used." }),
-				warehouseItems.length ? filter : null,
-				stock,
 				el("label", { text: "Other material used on site" }),
-				materials,
-				report.can_edit ? el("button", { class: "add", type: "button", text: "+ Add material", onclick: () => materials.append(materialLine({})) }) : null,
-			]));
-
-			const overheads = el("div", { id: "overheads" }, report.overheads.map(overheadLine));
-			app.append(el("div", { class: "card" }, [
-				el("h2", { text: "Overheads" }),
-				el("div", { class: "hint", text: "Transport, equipment hire, fuel, food, tools… paid for this site today" }),
+				otherBox,
+				may.dpr ? el("button", { class: "add", type: "button", text: "+ Material", onclick: () => pickMaterial(otherMaterials, drawOther) }) : null,
+				el("label", { text: "Overheads: transport, hire, fuel, food, tools…" }),
 				overheads,
-				report.can_edit ? el("button", { class: "add", type: "button", text: "+ Add overhead", onclick: () => overheads.append(overheadLine({ category: "Transport" })) }) : null,
-			]));
-
-			app.append(el("div", { class: "card" }, [
-				el("h2", { text: "Issues" }),
-				textField("blockers", "Blockers / problems", "Anything stopping or slowing work", 3),
+				may.dpr ? el("button", { class: "add", type: "button", text: "+ Overhead", onclick: () => overheads.append(overheadLine({ category: "Transport" })) }) : null,
+				el("label", { text: "General photos and files" }),
+				grid,
+				may.dpr ? el("button", { class: "add", type: "button", text: "📎 Add photos or files", onclick: () => picker.click() }) : null,
+				picker,
+				boundNumber("staff_on_site", "Staff on site", "Engineers, supervisors, foremen"),
+				textField("equipment_used", "Equipment used", "e.g. 1 boom lift, 2 scaffolding sets", 2),
+				textField("plan_for_tomorrow", "Plan for tomorrow", "", 2),
 				textField("needs_from_office", "Needed from office", "Material, manpower, drawings, approvals…", 2),
 			]));
 
-			const grid = el("div", { id: "photos", class: "photos" }, report.photos.map(photoTile));
-			const picker = el("input", { type: "file", accept: "image/*", multiple: true, capture: "environment", hidden: true });
-			picker.addEventListener("change", async () => { await uploadPhotos([...picker.files], grid); picker.value = ""; });
-			app.append(el("div", { class: "card" }, [
-				el("h2", { text: "Photos" }),
-				grid,
-				report.can_edit ? el("button", { class: "add", type: "button", text: "📷 Add photos", onclick: () => picker.click() }) : null,
-				picker,
+			if (report.history.length) pages[2].append(el("details", { class: "card" }, [
+				el("summary", { text: "Changes after sending (" + report.history.length + ")" }),
+				...report.history.map((h) => el("div", { class: "changes", text: h.at + " " + h.by + "\n" + h.text })),
 			]));
-
-			const bar = $("#bar");
-			bar.hidden = !report.can_edit;
-			$("#submit").textContent = report.status === "Submitted" ? "Update report" : "Submit report";
-			$("#save").hidden = report.status === "Submitted";
+			app.append(...pages);
+			drawAttendance();
+			showStep(step, pages);
 		}
 
-		async function send(method) {
+		// ------------------------------------------------------------ employee check-ins, for the attendance approver
+		function checkinText(r) {
+			return [
+				r.created && "check-ins created for " + r.created,
+				r.removed && "removed for " + r.removed,
+				r.kept && r.kept + " already there",
+				r.skipped.length && "not created for " + r.skipped.length,
+			].filter(Boolean).join(", ") || "no check-ins to create";
+		}
+
+		function checkinBox() {
+			if (!report.approve_attendance) return null;
+			const result = report.checkin_result;
+			return el("div", {}, [
+				report.checkin_people
+					? el("div", { class: "note ok", text: "Employee check-ins exist for " + report.checkin_people + " people. Saving a correction updates them." })
+					: el("label", { class: "tick" }, [
+						el("input", { type: "checkbox", id: "create-checkins" }),
+						el("span", {}, [document.createTextNode("Create employee check-ins"), el("div", { class: "hint", text: "One IN and one OUT for each present person, with the times above. Payroll uses them." })]),
+					]),
+				result && result.skipped.length ? el("div", { class: "note" }, [
+					el("strong", { text: "No check-in was created for:" }),
+					...result.skipped.map((x) => el("div", { text: x.employee_name + ": " + x.reason })),
+				]) : null,
+			]);
+		}
+
+		// ------------------------------------------------------------ the three screens and their button
+		let step = 0;
+		const STEPS = ["1. Attendance", "2. DPR", "3. Check and send"];
+
+		function showStep(to, pages = document.querySelectorAll("#app section")) {
+			step = to;
+			[...pages].forEach((page, i) => (page.hidden = i !== step));
+			const nav = $("#steps");
+			nav.hidden = false;
+			nav.innerHTML = "";
+			nav.append(...STEPS.map((text, i) => el("button", {
+				class: i === step ? "on" : "", type: "button", "aria-current": i === step ? "step" : null,
+				text: i === 2 && !report.can_edit ? "3. Summary" : text, onclick: () => showStep(i),
+			})));
+
+			// [text, action] of the main button on this screen
+			const sentTo = "Sent for approval ✅";
+			const main = report.can_edit
+				? [["Save attendance", () => send("save_site_report", "Saved", null, 1)], ["Next", () => send("save_site_report", "Saved", null, 2)], ["Send for approval", () => send("submit_site_report", sentTo)]][step]
+				: step === 0 && report.approve_attendance
+					? [report.attendance_status === "Approved" ? "Save correction" : "Approve attendance", () => approve("attendance")]
+					: step === 1 && report.approve_dpr ? ["Approve DPR", () => approve("dpr")] : null;
+			const save = (step === 0 && report.approve_attendance && report.attendance_status !== "Approved") || (step === 1 && report.approve_dpr);
+			$("#bar").hidden = !main;
+			if (main) { $("#next").textContent = main[0]; $("#next").onclick = main[1]; }
+			$("#save").hidden = report.can_edit || !save;
+			window.scrollTo({ top: 0 });
+		}
+
+		async function approve(part) {
+			if (part === "dpr" && !confirm("Approve the DPR? The material is deducted from the site stock.")) return;
+			// Only this part: the other one has its own approval
+			const only = may[part === "dpr" ? "attendance" : "dpr"];
+			may[part === "dpr" ? "attendance" : "dpr"] = false;
+			const data = collect();
+			may[part === "dpr" ? "attendance" : "dpr"] = only;
+			delete data.answers;
+			const tick = $("#create-checkins");
+			const extra = part === "attendance" ? { create_checkins: tick && tick.checked ? 1 : 0 } : null;
+			await send("approve_" + part, () => "Approved ✅" + (report.checkin_result ? ", " + checkinText(report.checkin_result) : ""), data, null, extra);
+			if (part === "dpr" && report.dpr_status !== "Approved") toast("Some lines could not be approved. See the note on each.", true);
+		}
+
+		async function send(method, done, data, next, extra) {
 			for (const b of document.querySelectorAll(".bar button")) b.disabled = true;
 			try {
-				report = await call(method, { name: report.name, data: collect() });
+				report = await call(method, { name: report.name, data: data || collect(), ...extra });
+				if (next !== undefined && next !== null) step = next;
 				render();
-				toast(method === "submit_site_report" ? "Report submitted ✅" : "Saved");
-				window.scrollTo({ top: 0, behavior: "smooth" });
+				toast(typeof done === "function" ? done() : done);
 			} catch (e) {
 				toast(e.message, true);
 			} finally {
@@ -448,13 +953,13 @@
 			}
 		}
 
-		$("#save").addEventListener("click", () => send("save_site_report"));
-		$("#submit").addEventListener("click", () => send("submit_site_report"));
+		$("#save").addEventListener("click", () => send("save_site_report", "Saved"));
 
 		(async function start() {
 			try {
 				if (!boot.report) return await showList();
 				report = await call("get_site_report", { name: boot.report }, true);
+				if (!report.can_edit) step = report.approve_attendance && report.attendance_status !== "Approved" ? 0 : report.approve_dpr ? 1 : 2;
 				render();
 			} catch (e) {
 				$("#app").innerHTML = "";

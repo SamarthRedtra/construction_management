@@ -65,13 +65,15 @@ def today_materials(report) -> dict[str, dict]:
 		key = material_key(line)
 		row = out.setdefault(
 			key, {"label": line.get("item_name") or line.get("item_code"), "item_code": line.get("item_code"),
-				"qty": 0.0, "erp_qty": 0.0, "site_qty": 0.0, "uom": line.get("uom")}
+				"qty": 0.0, "erp_qty": 0.0, "site_qty": 0.0, "loose_qty": 0.0, "uom": line.get("uom")}
 		)
 		row["qty"] += flt(line.get("qty"))
 		if line.get("source") == "Issued in ERP":
 			row["erp_qty"] += flt(line.get("qty"))
 		else:
 			row["site_qty"] += flt(line.get("qty"))
+			if not line.get("boq_item"):  # the DPR issues the material of a BOQ line
+				row["loose_qty"] += flt(line.get("qty"))
 	return out
 
 
@@ -163,7 +165,16 @@ def run_checks(report, settings) -> list[dict]:
 	worked = cint(report.labour_worked) + cint(report.subcontractor_workers)
 
 	# Manpower against the roster
-	if roster and abs(worked - roster) > cfg.tolerance / 100 * roster:
+	people = report.get("workers") or []
+	here = {w.get("employee") for w in people if w.get("status") == "Present"}
+	away = {w.get("employee"): w for w in people if w.get("status") in ("Absent", "Moved") and w.get("employee") not in here}
+	absent = [w for w in away.values() if w.get("status") == "Absent"]
+	if absent:
+		names = ", ".join(w.get("employee_name") or w.get("employee") for w in absent[:15])
+		many = roster and len(absent) > cfg.tolerance / 100 * roster
+		add("absent", _("Absent workers"), WARNING if many else INFO, _("{0} absent: {1}").format(len(absent), names))
+	# People marked absent or moved already explain their part of the difference
+	if roster and abs(worked + len(away) - roster) > cfg.tolerance / 100 * roster:
 		direction = _("more") if worked > roster else _("fewer")
 		add(
 			"labour-roster",
@@ -176,7 +187,7 @@ def run_checks(report, settings) -> list[dict]:
 	# Evidence and description
 	if not report.get("photos"):
 		add("no-photos", _("No photos"), WARNING, _("No site photos attached."))
-	if len((report.work_done or "").strip()) < 20:
+	if not report.get("work_items") and len((report.work_done or "").strip()) < 20:
 		add("short-work-done", _("Work done"), WARNING, _("Work done is very short; describe what was completed today."))
 
 	previous = previous_reports(report.project, day)
@@ -229,13 +240,13 @@ def run_checks(report, settings) -> list[dict]:
 				),
 				_("What is the {0} used for?").format(today["label"]),
 			)
-		if today["site_qty"] > 0 and today.get("item_code") and today["erp_qty"] < today["site_qty"]:
+		if today["loose_qty"] > 0 and today.get("item_code") and today["erp_qty"] < today["loose_qty"]:
 			add(
 				f"not-issued:{key}",
 				_("Not issued in ERP"),
 				WARNING,
 				_("{0}: {1} {2} used on site but not issued in the ERP; site stock will not match.").format(
-					today["label"], _qty(today["site_qty"] - today["erp_qty"]), uom
+					today["label"], _qty(today["loose_qty"] - today["erp_qty"]), uom
 				),
 			)
 		elif today["site_qty"] > 0 and not today.get("item_code"):

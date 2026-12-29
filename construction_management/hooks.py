@@ -27,6 +27,7 @@ website_route_rules = [
 	{"from_route": "/procurement/<path:app_path>", "to_route": "procurement"},
 	# Mobile site daily report form used by the DPR Assistant (www/site_report)
 	{"from_route": "/site-report", "to_route": "site_report"},
+	{"from_route": "/site-attendance", "to_route": "site_attendance"},
 	{"from_route": "/site-report/<name>", "to_route": "site_report"},
 ]
 
@@ -49,6 +50,7 @@ app_include_js = [
 	"/assets/construction_management/js/accounting_dimension_filters.js",
 	"/assets/construction_management/js/combined_sales_invoice_from_so.js",
 	"/assets/construction_management/js/bulk_material_issue.js",
+	"/assets/construction_management/js/report_layout.js",
 ]
 
 # include js, css files in header of web template
@@ -80,7 +82,7 @@ doctype_js = {
 	"Daily Roster": "public/js/daily_roster.js",
 	"Purchase Receipt": ["public/js/purchase_receipt.js", "public/js/controlled_procurement_documents.js"],
 	"Sales Invoice": ["public/js/accounting_dimension_filters.js", "public/js/deduction_summary.js", "public/js/sales_invoice.js"],
-	"Purchase Invoice": ["public/js/accounting_dimension_filters.js", "public/js/purchase_invoice.js"],
+	"Purchase Invoice": ["public/js/accounting_dimension_filters.js", "public/js/purchase_invoice.js", "public/js/purchase_invoice_duplicate.js"],
 	"Purchase Order": ["public/js/accounting_dimension_filters.js", "public/js/purchase_order.js", "public/js/controlled_procurement_documents.js"],
 	"Sales Order": ["public/js/accounting_dimension_filters.js", "public/js/deduction_summary.js", "public/js/sales_order.js"],
 	"Stock Entry": ["public/js/accounting_dimension_filters.js", "public/js/stock_entry.js", "public/js/controlled_procurement_documents.js"],
@@ -211,7 +213,10 @@ ai_employees = [
 doc_events = {
 	# AI employees: a reply to a bot's questions is saved, judged and followed up
 	"Raven Message": {
-		"after_insert": "construction_management.ai_employees.questions.on_raven_message",
+		"after_insert": [
+			"construction_management.ai_employees.questions.on_raven_message",
+			"construction_management.dpr_bot.chat.on_raven_message",
+		],
 	},
 	"Sales Invoice": {
 		# Handled in class override
@@ -275,7 +280,11 @@ doc_events = {
 		"on_trash": "construction_management.raven_integrations.project_channel.on_trash",
 	},
 	"Daily Progress Record": {
-		"validate": "construction_management.construction_management.doctype.boq_settings.boq_settings.validate_warehouse_for_dpr"
+		"validate": "construction_management.construction_management.doctype.boq_settings.boq_settings.validate_warehouse_for_dpr",
+		"on_update": "construction_management.dpr_bot.approvals.on_dpr_change",
+		"on_submit": "construction_management.dpr_bot.approvals.on_dpr_change",
+		"on_cancel": "construction_management.dpr_bot.approvals.on_dpr_change",
+		"on_trash": "construction_management.dpr_bot.approvals.on_dpr_change",
 	},
 	"Daily Roster": {
 		"validate": "construction_management.overrides.daily_roster.set_project_short_name",

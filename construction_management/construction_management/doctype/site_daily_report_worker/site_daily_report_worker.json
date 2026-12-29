@@ -1,0 +1,97 @@
+{
+ "actions": [],
+ "creation": "2026-12-29 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "employee",
+  "employee_name",
+  "designation",
+  "shift",
+  "status",
+  "moved_to",
+  "moved_from",
+  "time_in",
+  "time_out",
+  "on_roster"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Data",
+   "label": "Trade"
+  },
+  {
+   "fieldname": "shift",
+   "fieldtype": "Select",
+   "label": "Shift",
+   "options": "Day\nNight",
+   "default": "Day",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Present\nAbsent\nMoved",
+   "default": "Present",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "moved_to",
+   "fieldtype": "Link",
+   "label": "Moved To",
+   "options": "Project",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "moved_from",
+   "fieldtype": "Link",
+   "label": "Moved From",
+   "options": "Project",
+   "read_only": 1
+  },
+  {
+   "fieldname": "time_in",
+   "fieldtype": "Time",
+   "label": "In (if different)"
+  },
+  {
+   "fieldname": "time_out",
+   "fieldtype": "Time",
+   "label": "Out (if different)"
+  },
+  {
+   "fieldname": "on_roster",
+   "fieldtype": "Check",
+   "label": "On Roster",
+   "in_list_view": 1,
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-29 16:00:00",
+ "module": "Construction Management",
+ "name": "Site Daily Report Worker",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}

@@ -417,7 +417,9 @@ class DailyProgressRecord(Document):
 				
 			except Exception as e:
 				frappe.log_error(f"Error creating Stock Entry for DPR {self.name}, Item {row.item_code}: {str(e)}")
-				frappe.throw(_("Could not create Stock Entry for {0}: {1}").format(row.item_code, str(e)))
+				# A permission error has no text of its own
+				reason = str(e) or (_("your user is not allowed to create Stock Entries") if isinstance(e, frappe.PermissionError) else type(e).__name__)
+				frappe.throw(_("Could not create Stock Entry for {0}: {1}").format(row.item_code, reason))
 		
 		if stock_entry_names:
 			self.db_set("stock_entries", ", ".join(stock_entry_names))

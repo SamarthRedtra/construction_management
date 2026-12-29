@@ -1,11 +1,12 @@
 <script setup>
 import { computed, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { call, request } from "@/api"
+import { call, getDuplicateInvoices, request } from "@/api"
 import { toast, toastError } from "@/toast"
 import { DOCTYPES, VAT_LABELS, canPrintOrder, docStatusLabel, formatCurrency, formatDate, formatNumber, isOverdue, session } from "@/utils"
 import ActivityPanel from "@/components/ActivityPanel.vue"
 import ConnectionsPanel from "@/components/ConnectionsPanel.vue"
+import DuplicateInvoiceList from "@/components/DuplicateInvoiceList.vue"
 import EmailDialog from "@/components/EmailDialog.vue"
 import Modal from "@/components/Modal.vue"
 import PaymentDialog from "@/components/PaymentDialog.vue"
@@ -32,6 +33,7 @@ const emailOpen = ref(false)
 const printOpen = ref(false)
 const updateOpen = ref(false)
 const confirmOpen = ref(false)
+const duplicates = ref([])
 const paymentOpen = ref(false)
 const writeOffOpen = ref(false)
 const poPdcOpen = ref(false)
@@ -221,6 +223,28 @@ async function load() {
 	}
 }
 
+async function openSubmit() {
+	duplicates.value = []
+	if (props.kind === "invoices" && doc.value.custom_supplier_invoice_no && !doc.value.is_return) {
+		busy.value = true
+		try {
+			duplicates.value = await getDuplicateInvoices({
+				supplier: doc.value.supplier,
+				number: doc.value.custom_supplier_invoice_no,
+				name: doc.value.name,
+				grand_total: doc.value.grand_total,
+				posting_date: doc.value.posting_date,
+			})
+		} catch (requestError) {
+			toastError(requestError)
+			return
+		} finally {
+			busy.value = false
+		}
+	}
+	confirmOpen.value = true
+}
+
 async function submit() {
 	confirmOpen.value = false
 	busy.value = true
@@ -335,7 +359,7 @@ onMounted(load)
 				<button v-if="canWriteOffSmallBalance" class="cp-btn" :disabled="busy" @click="writeOffOpen = true">Write off small balance</button>
 				<button v-if="canPay" class="cp-btn brand" @click="paymentOpen = true">Record payment</button>
 				<button v-if="canCreatePoPdc" class="cp-btn" @click="poPdcOpen = true">+ Post-dated cheque</button>
-				<button v-if="canSubmit" class="cp-btn brand" :disabled="busy || submitBlockedByPrice" :title="poPriceGuidance?.message || ''" @click="confirmOpen = true">{{ submitButtonLabel }}</button>
+				<button v-if="canSubmit" class="cp-btn brand" :disabled="busy || submitBlockedByPrice" :title="poPriceGuidance?.message || ''" @click="openSubmit">{{ submitButtonLabel }}</button>
 				<a v-if="!isControlled" class="cp-btn" :href="deskUrl" target="_blank">Open in Desk ↗</a>
 			</template>
 		</PageHeader>
@@ -494,6 +518,7 @@ onMounted(load)
 
 		<ActivityPanel ref="activity" :doctype="config.doctype" :docname="doc.name" />
 		<Modal v-if="confirmOpen" :title="`Submit ${doc.name}?`" @close="confirmOpen = false">
+			<DuplicateInvoiceList v-if="duplicates.length" :rows="duplicates" :number="doc.custom_supplier_invoice_no" :supplier="partyName" />
 			<p style="margin: 0">
 				Submitting posts this {{ config.single.toLowerCase() }} to the {{ kind === "orders" ? "supplier and books" : "stock ledger" }}.
 				It can't be edited afterwards, only cancelled{{ kind === "orders" ? " or changed with Update items" : "" }}.
@@ -504,7 +529,7 @@ onMounted(load)
 			</div>
 			<template #footer>
 				<button type="button" class="cp-btn" @click="confirmOpen = false">Cancel</button>
-				<button type="button" class="cp-btn primary" :disabled="busy" @click="submit">Submit</button>
+				<button type="button" class="cp-btn primary" :disabled="busy" @click="submit">{{ duplicates.length ? "Submit anyway" : "Submit" }}</button>
 			</template>
 		</Modal>
 		<UpdateItemsDialog v-if="updateOpen" :doc="doc" @close="updateOpen = false" @updated="updateOpen = false; load(); activity?.load()" />

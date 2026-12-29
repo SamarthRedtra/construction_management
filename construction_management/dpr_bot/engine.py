@@ -252,6 +252,11 @@ def form_url(report_name: str) -> str:
 	return get_url(f"/site-report/{report_name}")
 
 
+def attendance_url(day) -> str:
+	"""Page where the attendance approver sees every site of a day."""
+	return get_url(f"/site-attendance?date={getdate(day)}")
+
+
 def _project_label(project: str) -> str:
 	values = frappe.db.get_value(
 		"Project", project, ["project_name", "custom_project_short_name"], as_dict=True
@@ -276,8 +281,9 @@ def _form_link(report_name: str, label: str) -> str:
 def ask(settings, day, project: str | None = None, explicit: bool = False) -> list[dict]:
 	results = []
 	for name in eligible_projects(settings, day, project, explicit):
-		existing = frappe.db.get_value(REPORT, {"project": name, "report_date": getdate(day)}, ["name", "status"], as_dict=True)
-		if existing:
+		existing = frappe.db.get_value(REPORT, {"project": name, "report_date": getdate(day)}, ["name", "status", "ask_message"], as_dict=True)
+		# A report the site opened by itself was not asked for yet: ask on the same report
+		if existing and (existing.status != "Pending" or existing.ask_message):
 			results.append({"project": name, "report": existing.name, "result": f"already asked ({existing.status})"})
 			continue
 		try:
@@ -301,20 +307,7 @@ def _ask_project(settings, project: str, day: date) -> dict:
 	roster = roster_for(project, day)
 	engineers = engineers_for(project_doc, roster)
 
-	report = frappe.get_doc(
-		{
-			"doctype": REPORT,
-			"project": project,
-			"report_date": day,
-			"status": "Pending",
-			"roster": roster.name if roster else None,
-			"roster_workers": roster.workers if roster else 0,
-			"channel_id": channel_id,
-			"engineer_users": "\n".join(engineers),
-			"materials": issued_materials(project, day),
-		}
-	)
-	report.insert(ignore_permissions=True)
+	report = new_report(project, day, channel_id, roster, engineers)
 
 	bot = get_bot(settings)
 	_ensure_member(channel_id, bot.raven_user)
@@ -329,7 +322,7 @@ def _ask_project(settings, project: str, day: date) -> dict:
 	if roster:
 		lines.append(f"<p>Daily Roster: <strong>{roster.workers}</strong> workers.</p>")
 	lines.append(
-		"<p>It takes 2 minutes: manpower, labour worked, material consumed, overheads, work done, issues and photos.</p>"
+		"<p>It takes 2 minutes: check who was present, select the BOQ service and site, and enter the quantity and material.</p>"
 	)
 	link = _form_link(report.name, _("Open today's site report"))
 	lines.append(f"<p>👉 {link}</p>")
@@ -343,6 +336,26 @@ def _ask_project(settings, project: str, day: date) -> dict:
 		project, (REPORT, report.name), engineers[0] if engineers else None, message,
 	)
 	return {"project": project, "report": report.name, "result": "asked", "engineers": engineers}
+
+
+def new_report(project: str, day, channel_id: str | None, roster, engineers: list[str]):
+	"""The day's report for the project, created when there is none."""
+	existing = frappe.db.get_value(REPORT, {"project": project, "report_date": getdate(day)}, "name")
+	if existing:
+		return frappe.get_doc(REPORT, existing)
+	return frappe.get_doc(
+		{
+			"doctype": REPORT,
+			"project": project,
+			"report_date": getdate(day),
+			"status": "Pending",
+			"roster": roster.name if roster else None,
+			"roster_workers": roster.workers if roster else 0,
+			"channel_id": channel_id,
+			"engineer_users": "\n".join(engineers),
+			"materials": issued_materials(project, day),
+		}
+	).insert(ignore_permissions=True)
 
 
 def issued_materials(project: str, day) -> list[dict]:
@@ -564,6 +577,8 @@ def status_data(day, projects: list[str] | None = None) -> dict:
 		],
 		order_by="project",
 	)
+	# Opened from the chat but never asked for and not sent: nobody missed anything
+	reports = [r for r in reports if r.status == "Submitted" or r.asked_at]
 	check_rows = defaultdict(list)
 	for c in frappe.get_all(
 		"Site Daily Report Check",

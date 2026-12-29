@@ -3,9 +3,13 @@ import frappe
 import construction_management.overrides.financial_statements_fix
 import construction_management.overrides.project_user_permissions
 import construction_management.overrides.frappe17_compat
+import construction_management.overrides.report_layout
 
 # Patch Project list view to exclude Project Engineer from user permission filtering
 construction_management.overrides.project_user_permissions.patch_project_user_permissions()
+
+# Each user's saved columns on the General Ledger reports
+construction_management.overrides.report_layout.patch_report_layout()
 
 # Monkey-patch insert_item_price to skip deduction/advance items
 # This prevents both the Item Price creation AND the "Item Price added" popup

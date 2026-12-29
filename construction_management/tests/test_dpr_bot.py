@@ -12,7 +12,8 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, today
 
 from construction_management.ai_employees import questions, registry
-from construction_management.dpr_bot import api, engine
+from construction_management.ai_employees.raven import as_bot_runner
+from construction_management.dpr_bot import api, chat, checkins, engine
 
 MRG = "M R G INSULATION WORKS L.L.C"
 DAY = getdate(today())  # the edit window and "late" are measured from the real date
@@ -24,9 +25,11 @@ def at(hhmm: str, day=DAY) -> datetime:
 
 def _user(email: str, first_name: str) -> str:
 	if not frappe.db.exists("User", email):
-		frappe.get_doc(
-			{"doctype": "User", "email": email, "first_name": first_name, "send_welcome_email": 0, "enabled": 1}
-		).insert(ignore_permissions=True)
+		# Frappe stops at 60 new users an hour, which a few test runs in a row reach.
+		with patch.dict(frappe.local.conf, {"throttle_user_limit": 1000}):
+			frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": first_name, "send_welcome_email": 0, "enabled": 1}
+			).insert(ignore_permissions=True)
 	from construction_management.raven_integrations.project_channel import _ensure_raven_user_for_user
 
 	_ensure_raven_user_for_user(email)
@@ -483,9 +486,207 @@ class TestDPRBotChecks(ReportHelpers, DPRBotTestCase):
 		key = next(c["key"] for c in out["checks"] if c["question"])
 		frappe.set_user(self.engineer)
 		api.save_site_report(report.name, {"answers": {key: "Double layer needed on chilled water line"}})
-		out = api.save_site_report(report.name, {"plan_for_tomorrow": "Level 4"})
+		with self.assertRaises(frappe.PermissionError):  # sent: answers only
+			api.save_site_report(report.name, {"plan_for_tomorrow": "Level 4"})
 		frappe.set_user("Administrator")
+		out = api.save_site_report(report.name, {"plan_for_tomorrow": "Level 4"})
 		self.assertEqual(next(c["answer"] for c in out["checks"] if c["key"] == key), "Double layer needed on chilled water line")
+
+
+class TestApprovals(ReportHelpers, DPRBotTestCase):
+	"""After sending: locked for the engineer, attendance and DPR approved by different people."""
+
+	def setUp(self):
+		super().setUp()
+		settings = frappe.get_single(engine.SETTINGS)
+		self.kept = {f: [{"user": r.user} for r in settings.get(f)] for f in ("attendance_approvers", "dpr_approvers")}
+		settings.set("attendance_approvers", [{"user": self.coordinator}])
+		settings.set("dpr_approvers", [{"user": self.outsider}])
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.delete("Employee Checkin", {"employee": self.worker})
+		frappe.db.delete("Attendance", {"employee": self.worker})
+		settings = frappe.get_single(engine.SETTINGS)
+		for field, rows in self.kept.items():
+			settings.set(field, rows)
+		settings.save(ignore_permissions=True)
+		super().tearDown()
+
+	def _sent(self, **data):
+		return self._submit(workers=[{"employee": self.worker, **data}], day_in="07:00", day_out="17:00")
+
+	def _as(self, user, fn, *args):
+		frappe.set_user(user)
+		try:
+			return fn(*args)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_site_times_are_needed_to_send(self):
+		with self.assertRaises(frappe.ValidationError):
+			self._submit(workers=[{"employee": self.worker}])
+
+	def test_engineer_cannot_change_or_approve_after_sending(self):
+		report, out = self._sent()
+		self.assertFalse(out["can_edit"] or out["approve_attendance"] or out["approve_dpr"])
+		self.assertEqual((out["attendance_status"], out["dpr_status"]), ("Waiting", "Waiting"))
+		for call in (
+			lambda: api.save_site_report(report.name, {"workers": []}),
+			lambda: api.submit_site_report(report.name, {"work_done": "Something else entirely"}),
+			lambda: api.approve_attendance(report.name),
+			lambda: api.approve_dpr(report.name),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				self._as(self.engineer, call)
+
+	def test_each_approver_has_only_their_part(self):
+		report, _out = self._sent()
+		with self.assertRaises(frappe.PermissionError):
+			self._as(self.coordinator, api.approve_dpr, report.name)
+		with self.assertRaises(frappe.PermissionError):
+			self._as(self.outsider, api.save_site_report, report.name, {"day_in": "08:00"})
+		out = self._as(self.coordinator, api.approve_attendance, report.name)
+		self.assertEqual((out["attendance_status"], out["dpr_status"]), ("Approved", "Waiting"))
+		out = self._as(self.outsider, api.approve_dpr, report.name)
+		self.assertEqual(out["dpr_status"], "Approved")
+		self.assertFalse(frappe.db.exists("Attendance", {"employee": self.worker, "attendance_date": DAY}))
+
+	def test_approver_edits_are_recorded(self):
+		report, _out = self._sent()
+		out = self._as(
+			self.coordinator, api.approve_attendance, report.name,
+			{"workers": [{"employee": self.worker, "status": "Absent"}]},
+		)
+		self.assertEqual(out["labour_worked"], 0)
+		self.assertIn("Absent", out["history"][0]["text"])
+
+	# -------------------------------------------------------------- employee check-ins
+
+	def _checkins(self, **filters):
+		frappe.clear_messages()
+		rows = frappe.get_all(
+			"Employee Checkin", filters={"employee": self.worker, **filters}, fields=["log_type", "time", "project"], order_by="time asc"
+		)
+		return [(r.log_type, f"{r.time:%H:%M}", (r.time.date() - DAY).days, r.project) for r in rows]
+
+	def _hr_checkin(self, log_type, hhmm, day=DAY):
+		return frappe.get_doc(
+			{"doctype": "Employee Checkin", "employee": self.worker, "log_type": log_type, "time": at(hhmm, day), "project": self.idle_project}
+		).insert(ignore_permissions=True)
+
+	def _approve(self, report, create=1, data=None):
+		return self._as(self.coordinator, api.approve_attendance, report.name, data, create)
+
+	def test_check_ins_only_when_asked_and_only_once(self):
+		report, _out = self._sent()
+		self._approve(report, create=0)
+		self.assertEqual(self._checkins(), [])
+		expected = [("IN", "07:00", 0, self.project), ("OUT", "17:00", 0, self.project)]
+		self.assertEqual(self._approve(report)["checkin_result"]["created"], 1)
+		self.assertEqual(self._checkins(device_id=report.name), expected)
+		self.assertEqual(self._approve(report)["checkin_result"], {"created": 0, "removed": 0, "kept": 1, "skipped": []})
+		self.assertEqual(self._checkins(), expected)
+
+	def test_night_shift_ends_the_next_day(self):
+		report, _out = self._submit(workers=[{"employee": self.worker, "shift": "Night"}, {"employee": self.worker, "status": "Absent"}], night_in="19:00", night_out="05:00")
+		self._approve(report)
+		self.assertEqual([c[:3] for c in self._checkins()], [("IN", "19:00", 0), ("OUT", "05:00", 1)])
+
+	def test_a_correction_replaces_the_reports_own_check_ins(self):
+		report, _out = self._sent()
+		self._approve(report)
+		self._approve(report, 0, {"workers": [{"employee": self.worker, "time_out": "19:00"}]})
+		self.assertEqual([c[1] for c in self._checkins()], ["07:00", "19:00"])
+		out = self._approve(report, 0, {"workers": [{"employee": self.worker, "status": "Absent"}]})
+		self.assertEqual((out["checkin_result"]["removed"], self._checkins()), (1, []))
+
+	def test_check_ins_used_in_attendance_stay(self):
+		report, _out = self._sent()
+		self._approve(report)
+		frappe.db.set_value("Employee Checkin", {"device_id": report.name}, "attendance", "HR-ATT-X")
+		out = self._approve(report, 0, {"workers": [{"employee": self.worker, "status": "Absent"}]})
+		self.assertEqual(len(out["checkin_result"]["skipped"]), 1)
+		self.assertEqual(len(self._checkins()), 2)
+
+	def test_check_ins_entered_by_hr_are_never_doubled(self):
+		self._hr_checkin("IN", "06:00")
+		self._hr_checkin("OUT", "17:00")
+		report, _out = self._sent()
+		result = self._approve(report)["checkin_result"]
+		self.assertEqual(result["created"], 0)
+		self.assertIn("06:00–17:00", result["skipped"][0]["reason"])
+		self.assertEqual(len(self._checkins()), 2)
+
+	def test_last_nights_out_does_not_stop_todays_check_in(self):
+		self._hr_checkin("IN", "19:00", add_days(DAY, -1))
+		self._hr_checkin("OUT", "05:00")
+		report, _out = self._sent()
+		self.assertEqual(self._approve(report)["checkin_result"]["created"], 1)
+
+	def test_leave_stops_a_check_in_but_plain_present_does_not(self):
+		report, _out = self._sent()
+		attendance = frappe.get_doc(
+			{"doctype": "Attendance", "employee": self.worker, "attendance_date": DAY, "status": "Present", "company": MRG}
+		).insert(ignore_permissions=True)
+		attendance.db_set({"docstatus": 1, "status": "On Leave"})
+		self.assertEqual(len(self._approve(report)["checkin_result"]["skipped"]), 1)
+		attendance.db_set("status", "Present")
+		self.assertEqual(self._approve(report)["checkin_result"]["created"], 1)
+
+	def test_all_sites_page_lists_people_by_project_and_approves(self):
+		report, _out = self._sent()
+		for user in (self.engineer, self.outsider):
+			with self.assertRaises(frappe.PermissionError):
+				self._as(user, api.attendance_overview, str(DAY))
+			with self.assertRaises(frappe.PermissionError):
+				self._as(user, api.approve_site_attendance, report.name, 1)
+
+		def mine():
+			sites = self._as(self.coordinator, api.attendance_overview, str(DAY))["sites"]
+			return next(s for s in sites if s["project"] == self.project)
+
+		site = mine()
+		self.assertEqual((site["approved"], site["present"], site["to_create"]), (False, 1, 1))
+		self.assertEqual((site["workers"][0]["employee"], site["workers"][0]["time"]), (self.worker, "07:00–17:00"))
+		out = self._as(self.coordinator, api.approve_site_attendance, report.name, 1)
+		self.assertEqual((out["site"]["approved"], out["site"]["created"], out["checkin_result"]["created"]), (True, 1, 1))
+		self.assertEqual(mine()["workers"][0]["checkin"], checkins.DONE)
+
+	def test_a_site_that_sent_nothing_is_listed(self):
+		self._ask()
+		sites = self._as(self.coordinator, api.attendance_overview, str(DAY))["sites"]
+		site = next(s for s in sites if s["project"] == self.project)
+		self.assertEqual((site["sent"], site["on_roster"]), (False, self.roster_workers))
+
+	def test_nothing_to_approve_before_it_is_sent(self):
+		report = self._ask()
+		with self.assertRaises(frappe.ValidationError):
+			self._as(self.coordinator, api.approve_attendance, report.name)
+
+	def test_move_corrects_both_sites(self):
+		report, _out = self._sent(status="Absent")
+		other = frappe.get_doc(
+			{"doctype": engine.REPORT, "project": self.idle_project, "report_date": DAY, "status": "Submitted", "attendance_status": "Approved"}
+		).insert(ignore_permissions=True)
+		move = {"workers": [{"employee": self.worker, "status": "Moved", "moved_to": self.idle_project}]}
+		self._as(self.coordinator, api.save_site_report, report.name, move)
+		other.reload()
+		self.assertEqual([(w.employee, w.status, w.moved_from) for w in other.workers], [(self.worker, "Present", self.project)])
+		self.assertEqual((other.labour_worked, other.attendance_status), (1, "Waiting"))
+		# Taken back
+		self._as(self.coordinator, api.save_site_report, report.name, {"workers": [{"employee": self.worker}]})
+		other.reload()
+		self.assertEqual(other.workers, [])
+
+	def test_a_site_not_sent_yet_shows_the_people_moved_to_it(self):
+		self._sent(status="Moved", moved_to=self.idle_project)
+		other = frappe.get_doc(
+			{"doctype": engine.REPORT, "project": self.idle_project, "report_date": DAY, "status": "Pending"}
+		).insert(ignore_permissions=True)
+		people = api.get_site_report(other.name)["workers"]
+		self.assertEqual([(w["employee"], w["moved_from"]) for w in people], [(self.worker, self.project)])
 
 
 class TestAIEmployeeQuestions(ReportHelpers, DPRBotTestCase):
@@ -604,3 +805,166 @@ class TestAIEmployeeQuestions(ReportHelpers, DPRBotTestCase):
 		with patch.object(registry, "now_datetime", return_value=at("17:05")):
 			registry.tick_all()
 		self.assertIsNotNone(self._report())
+
+
+class TestChat(ReportHelpers, DPRBotTestCase):
+	"""Personal chat with the DPR Assistant."""
+
+	def setUp(self):
+		super().setUp()
+		for user in (self.engineer, self.outsider, self.ceo):
+			frappe.set_user(user)
+			chat._remember({})
+		frappe.set_user("Administrator")
+
+	def _say(self, text, user=None):
+		frappe.set_user(user or self.engineer)
+		return chat.respond(text)
+
+	def _offered(self, user=None):
+		frappe.set_user("Administrator")
+		channel = engine.get_bot(engine.get_settings()).create_direct_message_channel(user or self.engineer)
+		frappe.set_user(user or self.engineer)
+		return [q["text"] for q in chat.chat_questions(channel)]
+
+	def test_every_offered_question_is_understood(self):
+		for topic, text, _who in chat.QUESTIONS:
+			request = chat.read(text)
+			self.assertEqual((request.topic, request.left, request.project), (topic, "", None), text)
+
+	def test_words_people_type(self):
+		for text, topic, left in (
+			("hi", "help", ""),
+			("why so much cement", "explain", "cement"),
+			("material used yesterday", "material", ""),
+			("who is absent?", "people", ""),
+			("AI DPR", "fill", ""),
+			("DPR status", "mine", ""),
+			("balance work", "work", ""),
+		):
+			request = chat.read(text)
+			self.assertEqual((request.topic, request.left), (topic, left), text)
+		self.assertEqual(chat.read(f"fill {self.project} yesterday").project, self.project)
+		self.assertEqual(chat.read("fill dpr yesterday").day, add_days(DAY, -1))
+
+	def test_fill_opens_the_report_then_says_who_sent_it(self):
+		html = self._say("Fill today's DPR")  # one project: no need to ask which
+		report = self._report()
+		self.assertIn(f"/site-report/{report.name}", html)
+		self.assertEqual((report.status, report.engineer_users), ("Pending", self.engineer))
+		self._say("Fill today's DPR")
+		self.assertEqual(frappe.db.count(engine.REPORT, {"project": self.project}), 1)
+		self._submit()
+		html = self._say("Fill today's DPR")
+		self.assertIn("already sent", html)
+		self.assertIn("Attendance", html)
+
+	def test_not_for_other_sites_or_the_future(self):
+		with self.assertRaises(frappe.PermissionError):
+			self._say(f"fill {self.project}", self.outsider)
+		with self.assertRaises(frappe.PermissionError):
+			self._say(f"material {self.project}", self.outsider)
+		self.assertIsNone(self._report())
+		with self.assertRaises(frappe.ValidationError):
+			self._say(f"fill {add_days(DAY, 2)}")
+		with self.assertRaises(frappe.ValidationError):
+			self._say(f"fill {add_days(DAY, -10)}")
+		self.assertNotIn(self.project, self._say("who has not sent the DPR", self.outsider))
+
+	def test_bot_still_asks_when_the_site_opened_the_report_itself(self):
+		self._say("Fill today's DPR")
+		frappe.set_user("Administrator")
+		self.assertEqual(engine.status_data(DAY, [self.project])["projects"], [])  # nobody missed it yet
+		name = self._report().name
+		report = self._ask()
+		self.assertEqual(report.name, name)
+		self.assertTrue(report.ask_message)
+		self.assertEqual(len(engine.status_data(DAY, [self.project])["projects"]), 1)
+
+	def test_asks_which_project_when_there_are_several(self):
+		frappe.set_user("Administrator")
+		with patch.object(chat, "my_projects", return_value=[self.idle_project, self.project]):
+			self.assertIn("Which project", self._say("Fill today's DPR"))
+			offered = self._offered()
+			self.assertTrue(any(text.startswith(self.project) for text in offered))
+			self.assertIn("Cancel", offered)
+			html = self._say(next(text for text in offered if text.startswith(self.project)))
+		self.assertIn(f"/site-report/{self._report().name}", html)
+		# The project is remembered for the next question
+		self.assertIn(frappe.utils.escape_html(engine._project_label(self.project)), self._say("Who was present and absent"))
+
+	def test_material_is_compared_with_the_usual_and_the_reason_is_taken(self):
+		self._ask()
+		for days_ago in (1, 2, 3):
+			self._past(days_ago)
+		self._submit(materials=[{"item_name": "Glasswool roll", "qty": 20, "uom": "Nos"}])
+		html = self._say("Explain the numbers")
+		for text in ("Glasswool roll: 20", "4x the usual", "Points to check", "No answer yet"):
+			self.assertIn(text, html)
+		self.assertIn("20", self._say("why so much glasswool"))
+
+		html = self._say("Answer the open questions")
+		self.assertIn("Why was this much Glasswool roll needed today?", html)
+		self.assertEqual(self._offered(), ["Skip", "Stop"])
+		self.assertIn("Please say which work", self._say("site requirement"))
+		# Has the word "material", but it is the answer
+		self._say("extra material for the lobby walls on second floor, area doubled")
+		frappe.set_user("Administrator")
+		row = next(c for c in self._report().checks if c.key.startswith("material-spike"))
+		self.assertEqual((row.answer_status, row.answered_by), ("Answered", self.engineer))
+		self.assertIn("lobby walls", self._say("Explain the numbers"))
+		self.assertIn("Fill today's DPR", self._offered())
+
+	def test_a_question_instead_of_an_answer_is_not_saved(self):
+		self._ask()
+		for days_ago in (1, 2, 3):
+			self._past(days_ago)
+		self._submit(materials=[{"item_name": "Glasswool roll", "qty": 20, "uom": "Nos"}])
+		self._say("Answer the open questions")
+		self.assertIn("Glasswool", self._say("Material used and the usual"))
+		self._say("Stop")
+		self._say("lobby walls on the second floor")
+		frappe.set_user("Administrator")
+		self.assertFalse([c.answer for c in self._report().checks if c.answer])
+
+	def test_only_the_dpr_chat_is_answered_and_offered_questions(self):
+		offered = self._offered()
+		self.assertIn("Fill today's DPR", offered)
+		self.assertNotIn("What waits for my approval", offered)
+		frappe.set_user("Administrator")
+		dm = engine.get_bot(engine.get_settings()).create_direct_message_channel(self.engineer)
+		frappe.set_user(self.outsider)
+		self.assertEqual(chat.chat_questions(dm), [])  # somebody else's chat
+		group = self._ask_channel()
+		with patch.object(frappe, "enqueue") as enqueue:
+			for channel, calls in ((group, 0), (dm, 1)):
+				enqueue.reset_mock()
+				frappe.set_user(self.engineer)
+				chat.on_raven_message(
+					frappe._dict(message_type="Text", owner=self.engineer, channel_id=channel, name="x", is_reply=0)
+				)
+				self.assertEqual(enqueue.call_count, calls)
+
+	def test_answer_is_posted_in_the_chat(self):
+		frappe.set_user("Administrator")
+		dm = engine.get_bot(engine.get_settings()).create_direct_message_channel(self.engineer)
+		frappe.set_user(self.engineer)
+		message = frappe.get_doc(
+			{"doctype": "Raven Message", "channel_id": dm, "message_type": "Text", "text": "<p>Fill today's DPR</p>"}
+		).insert()
+		chat.reply(message.name, self.engineer)
+		frappe.set_user("Administrator")
+		self.assertIn(self._report().name, self._bot_messages(dm)[-1].text)
+
+	def test_posting_as_the_bot_keeps_the_persons_session(self):
+		frappe.set_user(self.engineer)
+		data = frappe._dict(csrf_token="abc")
+		frappe.local.session.sid, frappe.local.session.data = "their-session", data
+		with as_bot_runner():
+			self.assertEqual(frappe.session.user, "Administrator")
+		self.assertEqual((frappe.session.user, frappe.session.sid), (self.engineer, "their-session"))
+		self.assertIs(frappe.session.data, data)
+
+	def _ask_channel(self):
+		frappe.set_user("Administrator")
+		return self._ask().channel_id

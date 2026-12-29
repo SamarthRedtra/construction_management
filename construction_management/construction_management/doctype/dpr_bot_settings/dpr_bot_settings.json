@@ -19,6 +19,10 @@
   "column_break_timing",
   "ceo_report_time",
   "ceo_users",
+  "approval_section",
+  "attendance_approvers",
+  "column_break_approval",
+  "dpr_approvers",
   "checks_section",
   "ask_for_explanations",
   "baseline_days",
@@ -120,6 +124,28 @@
    "options": "DPR Bot Recipient"
   },
   {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval",
+   "description": "CEO and System Manager can also approve when these people are away."
+  },
+  {
+   "fieldname": "attendance_approvers",
+   "fieldtype": "Table",
+   "label": "Attendance Approved By",
+   "options": "DPR Bot Recipient"
+  },
+  {
+   "fieldname": "column_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "dpr_approvers",
+   "fieldtype": "Table",
+   "label": "DPR Approved By",
+   "options": "DPR Bot Recipient"
+  },
+  {
    "fieldname": "checks_section",
    "fieldtype": "Section Break",
    "label": "Checks"
@@ -159,7 +185,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-14 10:00:00",
+ "modified": "2026-12-29 16:00:00",
  "module": "Construction Management",
  "name": "DPR Bot Settings",
  "owner": "Administrator",

@@ -22,11 +22,17 @@ def as_bot_runner():
 	if user == "Administrator":
 		yield
 		return
+	# set_user() also replaces the session id and data: put the person's own back, or a web request that
+	# posts as the bot (sending a site report) logs them out
+	session, form_dict = frappe.local.session, frappe.local.form_dict
+	sid, data = session.sid, session.data
 	frappe.set_user("Administrator")
 	try:
 		yield
 	finally:
 		frappe.set_user(user)
+		session.sid, session.data = sid, data
+		frappe.local.form_dict = form_dict
 
 
 def get_bot(name: str):

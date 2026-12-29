@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+	<title>{{ title }}</title>
+	<style>
+		:root { --ink: #1f2933; --muted: #5f6b79; --line: #e3e7ec; --bg: #f5f6f8; --card: #fff; --brand: #1d4ed8; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; }
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+		header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 16px; }
+		header > div, main { max-width: 860px; margin: 0 auto; }
+		h1 { font-size: 17px; margin: 0 0 8px; }
+		.day { display: flex; gap: 6px; align-items: center; }
+		.day button, .day input { font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+		.day input { flex: 1; min-width: 0; max-width: 220px; }
+		.day button { cursor: pointer; }
+		main { padding: 12px 12px 190px; }
+		.totals { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 14px; margin: 0 2px 10px; }
+		.totals strong { color: var(--ink); }
+		.others { font-size: 14px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+		.link { border: 0; background: none; color: var(--brand); font: inherit; font-weight: 600; padding: 4px 6px; cursor: pointer; }
+		.site { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; overflow: hidden; }
+		.site .top { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; }
+		.site .top input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; cursor: pointer; }
+		.site .open { flex: 1; min-width: 0; font: inherit; color: inherit; text-align: left; border: 0; background: none; padding: 0; cursor: pointer; }
+		.site .name { font-weight: 600; overflow-wrap: anywhere; }
+		.muted { color: var(--muted); font-size: 14px; }
+		.chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #eef2f7; white-space: nowrap; }
+		.chip.wait { background: #fef3c7; color: var(--warn); } .chip.ok { background: #dcfce7; color: var(--ok); }
+		.people { border-top: 1px solid var(--line); padding: 4px 14px 12px; }
+		.person { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+		.person > div { overflow-wrap: anywhere; }
+		.person .right { text-align: right; white-space: nowrap; }
+		.person .wide { grid-column: 1 / -1; font-size: 14px; }
+		.Absent { color: var(--bad); } .Moved { color: var(--warn); }
+		.done { color: var(--ok); } .skip { color: var(--warn); }
+		.result { font-size: 14px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 8px 10px; margin-top: 10px; }
+		.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+		.bar > div { max-width: 860px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+		.bar label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+		.bar label input { width: 22px; height: 22px; margin: 0; flex: none; }
+		.bar .go { flex: 1 1 220px; max-width: 360px; font: inherit; font-weight: 600; padding: 12px; border-radius: 10px; border: 0; background: var(--brand); color: #fff; cursor: pointer; }
+		.bar .go:disabled { opacity: .5; cursor: default; }
+		.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 140px; background: #111827; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 14px; width: max-content; max-width: 92vw; z-index: 10; }
+		.toast.bad { background: var(--bad); }
+	</style>
+</head>
+<body>
+	<header><div>
+		<h1>Site attendance, all projects</h1>
+		<div class="day">
+			<button type="button" id="before" aria-label="Day before">‹</button>
+			<input type="date" id="date" aria-label="Date" />
+			<button type="button" id="after" aria-label="Day after">›</button>
+		</div>
+	</div></header>
+	<main id="app"><p class="muted">Loading…</p></main>
+	<div class="bar" id="bar" hidden><div>
+		<label><input type="checkbox" id="create" /> <span>Create employee check-ins</span></label>
+		<button type="button" class="go" id="go"></button>
+	</div></div>
+	<div class="toast" id="toast" role="status" hidden></div>
+
+	<script>
+	window.boot = {{ boot | tojson }};
+	(function () {
+		const API = "/api/method/construction_management.dpr_bot.api.";
+		const $ = (sel) => document.querySelector(sel);
+		const picked = new Set(), opened = new Set(), results = {};
+		let data = null, busy = false;
+
+		function el(tag, attrs, children) {
+			const node = document.createElement(tag);
+			for (const [key, value] of Object.entries(attrs || {})) {
+				if (value === null || value === undefined || value === false) continue;
+				if (key === "text") node.textContent = value;
+				else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+				else node.setAttribute(key, value === true ? "" : value);
+			}
+			for (const child of [].concat(children || [])) if (child) node.append(child);
+			return node;
+		}
+
+		function toast(message, bad) {
+			const t = $("#toast");
+			t.textContent = message;
+			t.className = "toast" + (bad ? " bad" : "");
+			t.hidden = false;
+			clearTimeout(toast.timer);
+			toast.timer = setTimeout(() => (t.hidden = true), bad ? 7000 : 4000);
+		}
+
+		function errorText(body) {
+			try {
+				if (body._server_messages) return JSON.parse(body._server_messages).map((m) => JSON.parse(m).message).join("\n").replace(/<[^>]+>/g, "");
+			} catch (e) {}
+			return body.exception || body.message || "Something went wrong";
+		}
+
+		async function call(method, args, post) {
+			const headers = { "X-Frappe-CSRF-Token": boot.csrf_token, Accept: "application/json" };
+			const res = await fetch(API + method + (post ? "" : "?" + new URLSearchParams(args)), post
+				? { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(args) }
+				: { headers });
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(errorText(body));
+			return body.message;
+		}
+
+		// An approved project can still be picked to create its check-ins
+		const canPick = (s) => s.sent && (!s.approved || s.to_create > 0);
+
+		function person(w) {
+			const about = [w.employee, w.designation, w.shift === "Night" && "Night shift", w.also_at.length && "also present at " + w.also_at.join(", ")];
+			const note = { done: "✓ Check-in created", skip: "No check-in: " + w.checkin_note }[w.checkin];
+			return el("div", { class: "person" }, [
+				el("div", {}, [el("div", { text: w.employee_name }), el("div", { class: "muted", text: about.filter(Boolean).join(" · ") })]),
+				el("div", { class: "right" }, [
+					el("div", { class: w.status, text: w.status === "Moved" ? "Moved to " + w.moved_to : w.status }),
+					el("div", { class: "muted", text: w.time }),
+				]),
+				note ? el("div", { class: "wide " + w.checkin, text: note }) : null,
+			]);
+		}
+
+		function siteCard(s) {
+			if (!s.sent) {
+				return el("div", { class: "site" }, el("div", { class: "top" }, [
+					el("div", { class: "open", style: "cursor:default" }, [
+						el("div", { class: "name", text: s.project_label }),
+						el("div", { class: "muted", text: s.on_roster + " on the roster" + (s.engineer ? " · " + s.engineer : "") }),
+					]),
+					el("span", { class: "chip", text: "Not sent yet" }),
+				]));
+			}
+			const open = opened.has(s.name), result = results[s.name];
+			const counts = [s.present + " present", s.absent + " absent", s.moved && s.moved + " moved", s.subcontractor && s.subcontractor + " subcontractor", s.created && "check-ins for " + s.created];
+			return el("div", { class: "site" }, [
+				el("div", { class: "top" }, [
+					canPick(s) ? el("input", { type: "checkbox", checked: picked.has(s.name), disabled: busy, "aria-label": "Select " + s.project_label, onchange: (e) => {
+						e.target.checked ? picked.add(s.name) : picked.delete(s.name);
+						drawBar();
+					} }) : null,
+					el("button", { class: "open", type: "button", "aria-expanded": String(open), onclick: () => { open ? opened.delete(s.name) : opened.add(s.name); draw(); } }, [
+						el("div", { class: "name", text: (open ? "▾ " : "▸ ") + s.project_label }),
+						el("div", { class: "muted", text: counts.filter(Boolean).join(" · ") }),
+					]),
+					el("span", { class: "chip " + (s.approved ? "ok" : "wait"), text: s.approved ? "Approved" : "To approve" }),
+				]),
+				open ? el("div", { class: "people" }, [
+					...s.workers.map(person),
+					s.workers.length ? null : el("p", { class: "muted", text: "No names on this report." }),
+					s.approved_by ? el("p", { class: "muted", text: "Approved by " + s.approved_by }) : null,
+					el("a", { class: "link", href: "/site-report/" + encodeURIComponent(s.name), text: "Open to correct" }),
+				]) : null,
+				result ? el("div", { class: "people" }, el("div", { class: "result" }, result.map((t) => el("div", { text: t })))) : null,
+			]);
+		}
+
+		function draw() {
+			const t = data.totals, app = $("#app");
+			const waiting = data.sites.filter((s) => s.sent && !s.approved);
+			const total = (n, text) => el("span", {}, [el("strong", { text: n }), document.createTextNode(" " + text)]);
+			app.innerHTML = "";
+			app.append(...[
+				el("div", { class: "totals" }, [
+					total(t.to_approve, "to approve"), total(t.approved, "approved"), total(t.not_sent, "not sent"),
+					total(t.present, "people present"), total(t.absent, "absent"), t.subcontractor ? total(t.subcontractor, "subcontractor") : null,
+				]),
+				data.waiting_days.length ? el("div", { class: "others" }, [
+					document.createTextNode("Also waiting: "),
+					...data.waiting_days.map((d) => el("button", { class: "link", type: "button", text: d.label + " (" + d.count + ")", onclick: () => load(d.date) })),
+				]) : null,
+				waiting.length > 1 ? el("button", { class: "link", type: "button", text: "Select all to approve", onclick: () => { waiting.forEach((s) => picked.add(s.name)); draw(); } }) : null,
+				...data.sites.map(siteCard),
+				data.sites.length ? null : el("p", { class: "muted", text: "No roster or site report on this day." }),
+			].filter(Boolean));
+			drawBar();
+		}
+
+		function chosen() { return data.sites.filter((s) => picked.has(s.name)); }
+
+		function drawBar() {
+			const list = chosen(), create = $("#create").checked;
+			const approve = list.filter((s) => !s.approved).length;
+			$("#bar").hidden = !data.sites.some(canPick);
+			$("#go").disabled = busy || !list.length || (!approve && !create);
+			$("#go").textContent = busy ? "Working…" : !list.length ? "Select a project" : approve ? "Approve " + approve + (approve === 1 ? " project" : " projects") : "Create check-ins";
+			$("#create").disabled = busy;
+		}
+
+		async function go() {
+			const list = chosen(), create = $("#create").checked;
+			const people = list.reduce((n, s) => n + s.to_create, 0), approve = list.filter((s) => !s.approved).length;
+			if (create && !confirm((approve ? "Approve " + approve + " project(s) and create" : "Create") + " employee check-ins for " + people + " people? Payroll uses them.")) return;
+			busy = true;
+			draw();
+			let made = 0, failed = 0, done = 0;
+			// One request per project: one that fails does not stop the others
+			for (const s of list) {
+				if (s.approved && !create) continue;
+				delete results[s.name];
+				try {
+					const out = await call("approve_site_attendance", { name: s.name, create_checkins: create ? 1 : 0 }, true);
+					data.sites[data.sites.findIndex((x) => x.name === s.name)] = out.site;
+					const r = out.checkin_result;
+					made += r ? r.created : 0;
+					done += 1;
+					if (r && r.skipped.length) results[s.name] = ["No check-in was created for:", ...r.skipped.map((x) => x.employee_name + ": " + x.reason)];
+				} catch (e) {
+					failed += 1;
+					results[s.name] = ["Not done: " + e.message];
+				}
+				picked.delete(s.name);
+			}
+			busy = false;
+			await load(data.date, true);
+			toast(done + " project(s) done" + (create ? ", check-ins created for " + made + " people" : "") + (failed ? ". " + failed + " failed, see the note on each." : ""), failed > 0);
+		}
+
+		async function load(day, keep) {
+			try {
+				const fresh = await call("attendance_overview", day ? { date: day } : {});
+				if (!keep) { picked.clear(); opened.clear(); for (const k of Object.keys(results)) delete results[k]; }
+				data = fresh;
+				if (!keep) data.sites.filter((s) => s.sent && !s.approved).forEach((s) => opened.add(s.name));
+				$("#date").value = data.date;
+				history.replaceState(null, "", "?date=" + data.date);
+				draw();
+			} catch (e) {
+				if (!data) $("#app").textContent = e.message;
+				toast(e.message, true);
+			}
+		}
+
+		const shiftDay = (by) => { const d = new Date(data.date + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + by); load(d.toISOString().slice(0, 10)); };
+		$("#before").addEventListener("click", () => data && !busy && shiftDay(-1));
+		$("#after").addEventListener("click", () => data && !busy && shiftDay(1));
+		$("#date").addEventListener("change", (e) => e.target.value && !busy && load(e.target.value));
+		$("#create").addEventListener("change", drawBar);
+		$("#go").addEventListener("click", go);
+		load(new URLSearchParams(location.search).get("date"));
+	})();
+	</script>
+</body>
+</html>

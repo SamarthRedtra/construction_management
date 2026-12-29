@@ -9,7 +9,9 @@
   "qty",
   "uom",
   "source",
-  "stock_entry"
+  "stock_entry",
+  "boq_item",
+  "project_site"
  ],
  "fields": [
   {
@@ -52,10 +54,22 @@
    "label": "Stock Entry",
    "options": "Stock Entry",
    "read_only": 1
+  },
+  {
+   "fieldname": "boq_item",
+   "fieldtype": "Link",
+   "label": "For BOQ Item",
+   "options": "BOQ Item"
+  },
+  {
+   "fieldname": "project_site",
+   "fieldtype": "Link",
+   "label": "For Site",
+   "options": "Project Sites"
   }
  ],
  "links": [],
- "modified": "2026-12-13 12:00:00",
+ "modified": "2026-12-29 12:00:00",
  "module": "Construction Management",
  "name": "Site Daily Report Material",
  "owner": "Administrator",
