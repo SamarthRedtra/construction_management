@@ -12,6 +12,22 @@ from construction_management.api.dpr_utils import stock_qty_as_of, sync_ledger_q
 MAX_DPRS_PER_DAY = 3
 
 
+def submitted_dprs(boq_item: str, project_site: str | None, date, exclude: str | None = None) -> list[str]:
+	"""Submitted DPRs of one BOQ Item, Project Site and date, oldest first."""
+	return frappe.get_all(
+		"Daily Progress Record",
+		filters={
+			"boq_item": boq_item,
+			"project_sites": project_site or ["is", "not set"],
+			"date": date,
+			"docstatus": 1,
+			"name": ["!=", exclude or ""],
+		},
+		pluck="name",
+		order_by="creation asc",
+	)
+
+
 class DailyProgressRecord(Document):
 	def validate(self):
 		self.validate_site_location()
@@ -72,18 +88,7 @@ class DailyProgressRecord(Document):
 		if not (self.boq_item and self.date):
 			return
 
-		submitted = frappe.get_all(
-			"Daily Progress Record",
-			filters={
-				"boq_item": self.boq_item,
-				"project_sites": self.project_sites or ["is", "not set"],
-				"date": self.date,
-				"docstatus": 1,
-				"name": ["!=", self.name or ""],
-			},
-			pluck="name",
-			order_by="creation asc",
-		)
+		submitted = submitted_dprs(self.boq_item, self.project_sites, self.date, exclude=self.name)
 		if not submitted:
 			return
 
@@ -107,6 +112,16 @@ class DailyProgressRecord(Document):
 					),
 					title=_("Duplicate Record"),
 				)
+
+		# On saving, not again on submitting. Bulk DPR Entry and the site report ask before.
+		if self.docstatus == 0 and not (frappe.flags.repeat_dpr_confirmed or self.flags.from_site_report):
+			frappe.msgprint(
+				_("This is DPR {0} of {1} for {2}. Already submitted: <b>{3}</b>.").format(
+					len(submitted) + 1, MAX_DPRS_PER_DAY, where, ", ".join(submitted)
+				),
+				title=_("Another DPR for the same work and day"),
+				indicator="orange",
+			)
 
 	def _entered_content(self) -> tuple:
 		"""What a person enters on a DPR, to recognise the same work entered twice."""

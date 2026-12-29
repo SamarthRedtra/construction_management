@@ -9,7 +9,12 @@ from construction_management.api.dpr_utils import (
 	get_employees_with_rates,
 	get_item_valuation_rate,
 )
+from construction_management.construction_management.doctype.daily_progress_record.daily_progress_record import (
+	MAX_DPRS_PER_DAY,
+	submitted_dprs,
+)
 from construction_management.construction_management.page.bulk_dpr_entry.bulk_dpr_fetch import (
+	boq_display_label,
 	empty_day_payload,
 	empty_master_payload,
 	get_boq_items_with_balance,
@@ -185,12 +190,39 @@ def create_quick_project_site(project: str, site_name: str) -> dict:
 	return {"name": site.name, "site_name": site.site_name, "created": True}
 
 @frappe.whitelist()
+def get_repeat_dprs(date: str, rows: list | str) -> dict:
+	"""Rows that would be the 2nd, 3rd... DPR of their BOQ item, site and day, to ask before submitting."""
+	frappe.has_permission("Daily Progress Record", throw=True)
+	rows = json.loads(rows) if isinstance(rows, str) else rows
+	seen, repeats = {}, []
+	for row in rows:
+		key = (row.get("boq_item"), row.get("site"))
+		if key not in seen:
+			names = [r.get("name") for r in rows if r.get("name")]
+			seen[key] = [n for n in submitted_dprs(*key, date) if n not in names]
+		before = seen[key]
+		if before:
+			item = frappe.db.get_value("BOQ Item", key[0], ["item_code", "description"], as_dict=True) or {}
+			repeats.append(
+				{
+					"number": len(before) + 1,
+					"boq_item": boq_display_label(item.get("item_code"), item.get("description")) or key[0],
+					"site": frappe.db.get_value("Project Sites", key[1], "site_name") or key[1],
+					"before": list(before),
+				}
+			)
+		seen[key] = [*before, row.get("name") or _("a new row")]
+	return {"limit": MAX_DPRS_PER_DAY, "repeats": repeats}
+
+
+@frappe.whitelist()
 def save_bulk_dpr(project: str, date: str, rows: list | str, submit: bool = False):
 	if isinstance(rows, str):
 		rows = json.loads(rows)
 	
 	if isinstance(submit, str):
 		submit = json.loads(submit)
+	frappe.flags.repeat_dpr_confirmed = bool(submit)  # the page asked first (get_repeat_dprs)
         
 	project_doc = frappe.get_doc("Project", project)
 	default_warehouse = project_doc.site_location

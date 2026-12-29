@@ -101,7 +101,9 @@ def snapshot(report) -> dict:
 		out[report.meta.get_label(field)] = str(report.get(field) or "-")
 	sites = form_data.site_names(report.project) if report.get("work_items") else {}
 	for row in report.get("work_items") or []:
-		out[f"{row.label} / {sites.get(row.project_site, '-')}"] = f"{flt(row.qty):g} {row.unit or ''}".strip()
+		number = form_data.activity(row)
+		again = f" ({_('activity {0}').format(number)})" if number > 1 else ""
+		out[f"{row.label} / {sites.get(row.project_site, '-')}{again}"] = f"{flt(row.qty):g} {row.unit or ''}".strip()
 	for m in report.get("materials") or []:
 		if m.source != "Issued in ERP":
 			key = f"{m.item_name} / {sites.get(m.project_site, '-')}"
@@ -218,7 +220,8 @@ def sync_drafts(report, removed: set | None = None) -> None:
 		row.dpr_note = None
 		if flt(row.qty) <= 0:
 			continue
-		if not row.dpr:
+		# A further activity is meant as a DPR of its own
+		if not row.dpr and form_data.activity(row) == 1:
 			other = _entered_separately(report, row, linked)
 			if other:
 				linked.append(other.name)
@@ -270,6 +273,8 @@ def _write_draft(report, row) -> None:
 	mine = [m for m in report.materials if m.source != "Issued in ERP" and _same_line(m, row) and flt(m.qty) > 0]
 	unlisted = [f"{m.item_name} {flt(m.qty):g} {m.uom or ''}".strip() for m in mine if not m.item_code]
 	remarks = [_("Site report {0}").format(report.name), (report.remarks or "").strip()]
+	if form_data.activity(row) > 1:
+		remarks.insert(1, _("Activity {0}").format(form_data.activity(row)))
 	if unlisted:
 		remarks.append(_("Material not in the item list: {0}").format(", ".join(unlisted)))
 	doc.update(
@@ -301,7 +306,7 @@ def _write_draft(report, row) -> None:
 
 
 def _same_line(child, row) -> bool:
-	return child.get("boq_item") == row.boq_item and (child.get("project_site") or None) == (row.project_site or None)
+	return form_data.line_key(child) == form_data.line_key(row)
 
 
 def _store_lines(report) -> None:
@@ -369,10 +374,13 @@ def on_dpr_change(doc, method=None) -> None:
 def _copy_from_dpr(report, row, doc) -> None:
 	before = snapshot(report)
 	keep = [m for m in report.materials if m.source == "Issued in ERP" or not m.item_code or not _same_line(m, row)]
+	number = form_data.activity(row)
+	if (row.project_site or None) != (doc.project_sites or None):
+		number = next_activity(report, row.boq_item, doc.project_sites)
 	for child in [*report.materials, *report.photos]:
 		if _same_line(child, row):
-			child.project_site = doc.project_sites
-	row.update({"qty": flt(doc.area_covered), "project_site": doc.project_sites, "dpr_note": None})
+			child.update({"project_site": doc.project_sites, "activity": number})
+	row.update({"qty": flt(doc.area_covered), "project_site": doc.project_sites, "activity": number, "dpr_note": None})
 	report.set("materials", keep)
 	for m in doc.materials:
 		report.append(
@@ -382,10 +390,31 @@ def _copy_from_dpr(report, row, doc) -> None:
 				"item_name": frappe.db.get_value("Item", m.item_code, "item_name"),
 				"uom": frappe.db.get_value("Item", m.item_code, "stock_uom"),
 				"qty": m.qty, "source": "Reported by site", "boq_item": row.boq_item, "project_site": doc.project_sites,
+				"activity": number,
 			},
 		)  # fmt: skip
 	report.save(ignore_permissions=True)
 	record_edit(report, before)
+
+
+def next_activity(report, boq_item: str, project_site: str | None) -> int:
+	taken = [
+		form_data.activity(r)
+		for r in report.get("work_items") or []
+		if (r.boq_item, r.project_site or None) == (boq_item, project_site or None)
+	]
+	return max(taken, default=0) + 1
+
+
+def other_dprs(report) -> list[dict]:
+	"""DPRs submitted for this project and day that are not a line of this report."""
+	linked = [r.dpr for r in report.get("work_items") or [] if r.get("dpr")]
+	return frappe.get_all(
+		DPR,
+		filters={"project": report.project, "date": report.report_date, "docstatus": 1, "name": ["not in", linked or [""]]},
+		fields=["name", "boq_item", "project_sites as project_site", "area_covered as qty"],
+		order_by="creation asc",
+	)
 
 
 def approved_lines(report) -> dict:
@@ -428,7 +457,11 @@ def approver_message(report, part: str) -> str:
 		counts = form_data.counts(report)
 		about += " " + _("{0} present, {1} absent, {2} moved.").format(counts["Present"], counts["Absent"], counts["Moved"])
 	else:
-		about += " " + _("{0} BOQ item(s).").format(len(report.get("work_items") or []))
+		names = [r.dpr for r in report.get("work_items") or []]
+		about += " " + _("{0} BOQ item(s).").format(len(names))
+		ready = frappe.db.count(DPR, {"name": ["in", [n for n in names if n] or [""]], "docstatus": 1})
+		if ready and report.get(STATUS[part]) != APPROVED:
+			about += " " + _("{0} already approved, {1} to approve.").format(ready, len(names) - ready)
 	done = report.get(STATUS[part]) == APPROVED
 	if done:
 		by, at = report.get(f"{part}_approved_by"), report.get(f"{part}_approved_at")
@@ -443,11 +476,11 @@ def approver_message(report, part: str) -> str:
 	return f"<p>{text}</p><p>👉 {links}</p>"
 
 
-def notify(report) -> None:
+def notify(report, parts=(ATTENDANCE, WORK)) -> None:
 	"""A personal message from the bot to each approver. Never stops the report."""
 	if not engine.ready():
 		return
-	for part in (ATTENDANCE, WORK):
+	for part in parts:
 		text = approver_message(report, part)
 		for user in approvers(part):
 			try:

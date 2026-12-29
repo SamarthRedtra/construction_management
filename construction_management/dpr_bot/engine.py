@@ -501,6 +501,30 @@ def acknowledge(report, first_submit: bool) -> None:
 		frappe.log_error(title=f"DPR Assistant: acknowledgement failed for {report.name}")
 
 
+def acknowledge_dpr(report, added: list) -> None:
+	"""Bot reply when another DPR was added to a sent report: what it is, and what looks unusual now."""
+	if not report.channel_id or not ready():
+		return
+	from construction_management.dpr_bot import form_data
+
+	try:
+		sites = form_data.site_names(report.project)
+		items = "".join(
+			f"<li>{escape(row.label)}: {flt(row.qty):g} {escape(row.unit or '')}"
+			+ (f" ({escape(sites[row.project_site])})" if row.project_site in sites else "")
+			+ (f", {_('activity {0}').format(form_data.activity(row))}" if form_data.activity(row) > 1 else "")
+			+ "</li>"
+			for row in added
+		)
+		who = escape(_full_name(frappe.session.user))
+		text = f"<p>➕ {_('{0} added another DPR for {1}').format(who, formatdate(report.report_date))}:</p><ul>{items}</ul>"
+		if not ask_questions(report, text):
+			with as_bot_runner():
+				post_reply(get_bot(get_settings()), report.channel_id, report.ask_message, text)
+	except Exception:
+		frappe.log_error(title=f"DPR Assistant: could not tell about the added DPR of {report.name}")
+
+
 def ask_questions(report, intro_html: str = "", outro_html: str = "", now=None) -> int:
 	"""Ask the engineer the report's questions that were not asked yet (first submit or after an edit)."""
 	rows = [c for c in report.checks if cint(c.needs_answer) and not c.question_ref and c.answer_status != "Answered"]

@@ -394,7 +394,15 @@ def open_dpr(project: str, day=None) -> str:
 
 def already_sent(report) -> str:
 	heading = f"<strong>{escape(engine._project_label(report.project))}</strong>, {formatdate(report.report_date)}"
-	return f"<p>✅ {_('The DPR is already sent')}: {heading}</p>{_sent_line(report)}{_link(report, _('Open the DPR'))}"
+	return f"<p>✅ {_('The DPR is already sent')}: {heading}</p>{_sent_line(report)}{_sent_links(report)}"
+
+
+def _sent_links(report) -> str:
+	"""In one paragraph: chat_status.py rewrites the message up to the paragraph of the first link."""
+	links = engine._form_link(report.name, _("Open the DPR"))
+	if api.in_edit_days(report) and frappe.db.exists("BOQ Item", {"project": report.project}):
+		links += f' · <a href="{escape(engine.form_url(report.name))}?add=1">{escape(_("Add another DPR"))}</a>'
+	return f"<p>👉 {links}</p>"
 
 
 def _entered_in_erp(project: str, day) -> list[str]:
@@ -649,10 +657,10 @@ def material_lines(report, item: str = "") -> list[str]:
 	"""Each material in words: how much, for which work, and how that compares with a usual day."""
 	cfg = checks.settings_values(engine.get_settings())
 	history, _days = checks.material_history(report.project, report.report_date, cfg.days)
-	work = {(w.boq_item, w.project_site): w for w in report.work_items}
+	work = {form_data.line_key(w): w for w in report.work_items}
 	uses: dict[str, list] = {}
 	for m in report.materials:
-		row = work.get((m.get("boq_item"), m.get("project_site")))
+		row = work.get(form_data.line_key(m))
 		if row and flt(row.qty) and flt(m.qty):
 			unit, each = row.unit or _("unit"), flt(m.qty) / flt(row.qty)
 			rate = _("{0} per {1}").format(f"{each:.3g}", unit) if each >= 1 else _("1 for every {0} {1}").format(f"{1 / each:.3g}", unit)

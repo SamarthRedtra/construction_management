@@ -7,6 +7,7 @@
   "boq_item",
   "label",
   "project_site",
+  "activity",
   "qty",
   "unit",
   "worker_count",
@@ -36,6 +37,14 @@
    "label": "Site",
    "options": "Project Sites",
    "in_list_view": 1
+  },
+  {
+   "default": "1",
+   "description": "Tells apart several DPRs of the same BOQ Item and site on one day",
+   "fieldname": "activity",
+   "fieldtype": "Int",
+   "label": "Activity",
+   "read_only": 1
   },
   {
    "fieldname": "qty",
@@ -86,7 +95,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-29 16:00:00",
+ "modified": "2026-12-29 20:00:00.000000",
  "module": "Construction Management",
  "name": "Site Daily Report Work",
  "owner": "Administrator",

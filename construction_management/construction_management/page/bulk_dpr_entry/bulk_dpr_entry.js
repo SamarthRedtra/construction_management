@@ -521,8 +521,33 @@ class BulkDPREntry {
 					}
 				};
 
-				const submitSelected = () => {
-					frappe.confirm('Are you sure you want to Submit selected DPRs?', () => {
+				// alwaysAsk: false asks only when a row repeats the same work of the day
+				const submitSelected = async (alwaysAsk = true) => {
+					const selected = rows.value.filter(r => r.selected && r.docstatus === 0 && r.boq_item && r.site);
+					let repeats = [], limit = 0;
+					if (selected.length) {
+						const r = await frappe.call({
+							method: `${PAGE_METHOD}.get_repeat_dprs`,
+							args: { date: date.value, rows: selected.map(({ name, boq_item, site }) => ({ name, boq_item, site })) }
+						});
+						({ repeats, limit } = r.message);
+					}
+					const esc = frappe.utils.escape_html;
+					const line = (x) => `<li><b>${x.number > limit ? __('Would be DPR {0}', [x.number]) : __('DPR {0} of {1}', [x.number, limit])}</b>: ${esc(x.boq_item)}, ${__('site')} <b>${esc(x.site)}</b><br><span class="text-muted">${__('Before it')}: ${x.before.map(esc).join(', ')}</span></li>`;
+					const over = repeats.filter(x => x.number > limit);
+					if (over.length) {
+						frappe.msgprint({
+							title: __('Daily Limit Reached'),
+							indicator: 'red',
+							message: __('Only {0} DPRs a day are allowed for the same BOQ item and site. Untick these rows:', [limit]) + `<ul>${over.map(line).join('')}</ul>`
+						});
+						return;
+					}
+					if (!repeats.length && !alwaysAsk) return save(true);
+					const warning = repeats.length
+						? `<p><b>${__('Same BOQ item, site and day more than once:')}</b></p><ul>${repeats.map(line).join('')}</ul>`
+						: '';
+					frappe.confirm(warning + __('Are you sure you want to Submit selected DPRs?'), () => {
 						save(true);
 					});
 				};
@@ -837,7 +862,7 @@ class BulkDPREntry {
 					me.page.set_primary_action('Save', () => save(false));
 					me.page.add_inner_button(__('How to Create DPR'), showHelpVideo);
 					me.page.add_inner_button(__('Add Site'), () => showAddSiteDialog());
-					me.page.add_inner_button('Submit Selected', submitSelected);
+					me.page.add_inner_button('Submit Selected', () => submitSelected());
 					me.page.add_inner_button('Delete Selected', deleteSelected);
 					me.page.add_inner_button('Cancel Selected', cancelSelected);
 				});
@@ -907,7 +932,7 @@ class BulkDPREntry {
 									<button class="btn btn-primary-modern btn-sm px-4" @click="save(false)">
 										<i class="fa fa-save mr-1"></i> Save
 									</button>
-									<button class="btn btn-info btn-sm px-4" @click="save(true)" :disabled="!hasDraftSelection">
+									<button class="btn btn-info btn-sm px-4" @click="submitSelected(false)" :disabled="!hasDraftSelection">
 										<i class="fa fa-check-circle mr-1"></i> Submit Selected
 									</button>
 									<button class="btn btn-outline-danger btn-sm px-3" @click="cancelSelected" :disabled="!hasSubmittedSelection">

@@ -444,20 +444,56 @@
 
 		// ------------------------------------------------------------ work done: one card per BOQ service
 		let lines = [];
-		const lineKey = (boqItem, site) => boqItem + "|" + (site || "");
+		const lineKey = (row) => [row.boq_item, row.project_site || "", row.activity || 1].join("|");
+		const place = (l) => ({ boq_item: l.boq_item, project_site: l.site, activity: l.activity });
+		// Lines added to a report that was already sent; they go with "add_dpr", the others stay as sent
+		const extras = () => lines.filter((l) => l.extra);
+
+		// Several DPRs a day for one BOQ item and site: they differ by "activity"
+		const sameWork = (line, site = line.site) => lines.filter((l) => l !== line && l.boq_item === line.boq_item && (l.site || null) === (site || null));
+		const enteredElsewhere = (line, site = line.site) => (line.extra ? report.other_dprs.filter((d) => d.boq_item === line.boq_item && (d.project_site || null) === (site || null)) : []);
+
+		function placeOn(line, site) {
+			const same = sameWork(line, site);
+			if (same.length + enteredElsewhere(line, site).length >= report.dprs_per_day) {
+				toast(site || !report.sites.length
+					? "Only " + report.dprs_per_day + " DPRs are allowed for the same item, site and day"
+					: "First select the site of the lines you added", true);
+				return false;
+			}
+			line.site = site;
+			line.activity = Math.max(0, ...same.map((l) => l.activity)) + 1;
+			return true;
+		}
+
+		function repeatOf(line) {
+			const before = sameWork(line).filter((l) => lines.indexOf(l) < lines.indexOf(line));
+			const there = [
+				...enteredElsewhere(line).map((d) => nice(d.qty) + " " + (line.unit || "") + " (" + d.name + ")"),
+				...before.map((l) => (l.qty || "no quantity") + " " + (l.unit || "") + (l.dpr ? " (" + l.dpr + ")" : "")),
+			];
+			return there.length && (line.site || !report.sites.length) ? { number: there.length + 1, there } : null;
+		}
+
+		function confirmRepeats(some) {
+			const repeats = some.map((l) => [l, repeatOf(l)]).filter(([, again]) => again);
+			return !repeats.length || confirm(
+				"Another DPR for the same work and day:\n\n"
+				+ repeats.map(([l, again]) => l.label + ": DPR " + again.number + " of " + report.dprs_per_day + ". Already there: " + again.there.join(", ")).join("\n")
+				+ "\n\nSend it as a separate DPR?");
+		}
 		const stockOf = (code) => (report.warehouse_items || []).find((i) => i.item_code === code);
 
 		function readLines() {
 			const editingDraft = report.can_edit;
 			lines = report.work_items.map((w) => {
-				const key = lineKey(w.boq_item, w.project_site);
-				const mine = (row) => row.boq_item && lineKey(row.boq_item, row.project_site) === key;
+				const mine = (row) => row.boq_item && lineKey(row) === lineKey(w);
 				const line = {
-					boq_item: w.boq_item, label: w.label, unit: w.unit, site: w.project_site, qty: w.qty || "",
+					boq_item: w.boq_item, label: w.label, unit: w.unit, site: w.project_site, activity: w.activity, qty: w.qty || "",
 					dpr: w.dpr, dpr_existing: w.dpr_existing, dpr_note: w.dpr_note, approved: w.approved,
 					workers: w.workers.length && w.workers.length < present().length ? new Set(w.workers) : null,
 					materials: report.materials.filter((m) => m.source !== "Issued in ERP" && mine(m)).map((m) => ({ ...m })),
-					photos: el("div", { class: "photos" }, report.photos.filter(mine).map(photoTile)),
+					photos: el("div", { class: "photos" }, report.photos.filter(mine).map((p) => photoTile(p))),
 				};
 				if (editingDraft) addUsual(line);
 				return line;
@@ -470,15 +506,35 @@
 			}
 		}
 
-		function newLine(item, site) {
+		function newLine(item, site, extra = false) {
 			const line = {
 				boq_item: item.boq_item, label: item.label, unit: item.unit, qty: "", workers: null, materials: [],
-				site: site || (report.sites.length === 1 ? report.sites[0].name : null), photos: el("div", { class: "photos" }),
+				photos: el("div", { class: "photos" }), extra,
 			};
+			if (!placeOn(line, site || (report.sites.length === 1 ? report.sites[0].name : null))) return;
 			addUsual(line);
 			lines.push(line);
 			drawWork();
 			if (!site) workBox.lastElementChild.scrollIntoView({ behavior: "smooth", block: "center" });
+		}
+
+		function addAnother() {
+			showStep(1);
+			openSheet({ title: "Another DPR: select BOQ service", options: boqOptions(), onPick: (o) => newLine(o.item, null, true) });
+		}
+
+		const addButton = () => (report.can_add_dpr ? el("button", { class: "add big add-dpr", type: "button", text: "+ Add another DPR", onclick: addAnother }) : null);
+
+		async function sendExtras() {
+			const added = extras();
+			if (!confirmRepeats(added)) return;
+			const here = present().map((w) => w.employee);
+			await send("add_dpr", "Sent for approval ✅", {
+				work_items: added.map((l) => ({
+					...place(l), qty: l.qty, workers: here.filter((e) => !l.workers || l.workers.has(e)), materials: l.materials,
+					photos: tiles(l.photos),
+				})),
+			}, 2);
 		}
 
 		function sameAsLast() {
@@ -494,6 +550,7 @@
 			workBox.append(...lines.map(workCard));
 			const same = $("#same-as-last");
 			if (same) same.hidden = lines.length > 0;
+			drawBar();
 		}
 
 		const progressOf = (boqItem) => report.boq_progress[boqItem] || { total: 0, done: 0, balance: 0 };
@@ -509,7 +566,8 @@
 
 		function workCard(line) {
 			const progress = progressOf(line.boq_item);
-			const locked = !may.dpr || line.approved;
+			const locked = !line.extra && (!may.dpr || line.approved);
+			const again = repeatOf(line);
 			const item = report.boq_items.find((i) => i.boq_item === line.boq_item) || {};
 			const site = report.sites.find((s) => s.name === line.site);
 			const everyone = present();
@@ -545,9 +603,10 @@
 					]) : null,
 					el("div", {}, [el("label", { text: "Done today" + (line.unit ? " (" + line.unit + ")" : "") + " *" }), qty]),
 				]),
-				report.dpr_status === "Approved" ? null : balance,
+				again ? el("div", { class: "note again", text: "DPR " + again.number + " of " + report.dprs_per_day + " for this item and site today. Already there: " + again.there.join(", ") }) : null,
+				report.dpr_status === "Approved" && !line.extra ? null : balance,
 				line.dpr_note ? el("div", { class: "note", text: line.dpr_note }) : null,
-				line.dpr && !line.dpr_note && may.approve ? el("div", { class: "note ok", text: line.approved ? line.dpr + " is approved" : "Draft " + line.dpr + " is ready" }) : null,
+				line.dpr && !line.dpr_note && (may.approve || (line.approved && report.dpr_status !== "Approved")) ? el("div", { class: "note ok", text: line.approved ? line.dpr + " is approved" : "Draft " + line.dpr + " is ready" }) : null,
 				everyone.length ? el("div", {}, [
 					el("label", { text: "Labour" }),
 					el("button", { class: "pick", type: "button", disabled: locked,
@@ -577,10 +636,7 @@
 
 		function pickSite(line) {
 			const choose = (name) => {
-				if (lines.some((l) => l !== line && l.boq_item === line.boq_item && l.site === name)) {
-					return toast("This BOQ service is already entered for that site", true);
-				}
-				line.site = name; drawWork();
+				if (name === line.site || placeOn(line, name)) drawWork();
 			};
 			openSheet({
 				title: "Select site", selected: line.site,
@@ -648,7 +704,7 @@
 			return row;
 		}
 
-		function photoTile(photo) {
+		function photoTile(photo, editable = may.dpr) {
 			const src = photo.preview || (photo.file
 				? API + "site_photo?" + new URLSearchParams({ name: report.name, file: photo.file })
 				: photo.image);
@@ -660,7 +716,7 @@
 				caption,
 			]);
 			tile.dataset.image = photo.image;
-			if (may.dpr) tile.append(el("button", { class: "x", type: "button", text: "×", title: "Remove", onclick: () => tile.remove() }));
+			if (editable) tile.append(el("button", { class: "x", type: "button", text: "×", title: "Remove", onclick: () => tile.remove() }));
 			return tile;
 		}
 
@@ -674,13 +730,14 @@
 					const res = await fetch(API + "upload_site_photo", { method: "POST", headers: { "X-Frappe-CSRF-Token": boot.csrf_token, Accept: "application/json" }, body: form });
 					const body = await res.json().catch(() => ({}));
 					if (!res.ok) throw new Error(errorText(body));
-					grid.append(photoTile({ ...body.message, preview: URL.createObjectURL(file) }));
+					grid.append(photoTile({ ...body.message, preview: URL.createObjectURL(file) }, true));
 				} catch (e) {
 					toast(file.name + ": " + e.message, true);
 				}
 			}
 		}
 
+		const tiles = (grid, extra) => [...grid.children].map((t) => ({ image: t.dataset.image, caption: t.querySelector("input").value, ...extra }));
 		const time = (v) => v || null;
 		function collect() {
 			const data = {};
@@ -697,13 +754,13 @@
 			if (may.dpr) {
 				value(["remarks", "equipment_used", "plan_for_tomorrow", "blockers", "needs_from_office", "work_done"]);
 				const here = present().map((w) => w.employee);
-				const place = (l) => ({ boq_item: l.boq_item, project_site: l.site });
-				const tiles = (grid, extra) => [...grid.children].map((t) => ({ image: t.dataset.image, caption: t.querySelector("input").value, ...extra }));
+				const own = lines.filter((l) => !l.extra);
 				if (report.boq_items.length) {
-					data.work_items = lines.map((l) => ({ ...place(l), qty: l.qty, dpr: l.dpr, workers: here.filter((e) => !l.workers || l.workers.has(e)) }));
+					data.known_lines = report.work_items.map(lineKey);
+					data.work_items = own.map((l) => ({ ...place(l), qty: l.qty, dpr: l.dpr, workers: here.filter((e) => !l.workers || l.workers.has(e)) }));
 				}
-				data.materials = [...lines.flatMap((l) => l.materials.map((m) => ({ ...m, ...place(l) }))), ...otherMaterials];
-				data.photos = [...lines.flatMap((l) => tiles(l.photos, place(l))), ...tiles($("#photos"))];
+				data.materials = [...own.flatMap((l) => l.materials.map((m) => ({ ...m, ...place(l) }))), ...otherMaterials];
+				data.photos = [...own.flatMap((l) => tiles(l.photos, place(l))), ...tiles($("#photos"))];
 				data.overheads = [...document.querySelectorAll("#overheads .line")].map((row) => ({
 					category: row.querySelector(".o-cat").value,
 					description: row.querySelector(".o-desc").value,
@@ -733,7 +790,7 @@
 				used[key] = used[key] || { name: m.item_name, uom: m.uom || "", qty: 0 };
 				used[key].qty += Number(m.qty);
 			}
-			const work = lines.map((l) => l.label + (l.site ? " (" + ((report.sites.find((s) => s.name === l.site) || {}).label || "") + ")" : "") + ": " + (l.qty || "no quantity") + " " + (l.unit || ""));
+			const work = lines.map((l) => l.label + (l.site ? " (" + ((report.sites.find((s) => s.name === l.site) || {}).label || "") + ")" : "") + ": " + (l.qty || "no quantity") + " " + (l.unit || "") + (l.extra ? " (new, not sent yet)" : ""));
 			summaryBox.innerHTML = "";
 			summaryBox.append(
 				box("Attendance, goes to " + who("attendance", "HR"), (count("Present") + outside) + " present, " + count("Absent") + " absent, " + count("Moved") + " moved", report.attendance_status, report.attendance_by),
@@ -799,8 +856,8 @@
 				report.subcontractor_workers = report.external_workers;
 			}
 			readLines();
-			const lineKeys = new Set(report.boq_items.length ? lines.map((l) => lineKey(l.boq_item, l.site)) : []);
-			const loose = (row) => !row.boq_item || !lineKeys.has(lineKey(row.boq_item, row.project_site));
+			const lineKeys = new Set(report.boq_items.length ? report.work_items.map(lineKey) : []);
+			const loose = (row) => !row.boq_item || !lineKeys.has(lineKey(row));
 			const people = [report.engineer_name && "Engineer: " + report.engineer_name, report.foreman_name && "Foreman: " + report.foreman_name].filter(Boolean).join(" | ");
 			pages[0].append(el("div", { class: "card" }, [
 				el("h2", { text: "Attendance" }),
@@ -815,7 +872,7 @@
 					workBox,
 					may.dpr ? el("button", { class: "add big", id: "add-boq", type: "button", text: "+ Select BOQ service", onclick: () => openSheet({
 						title: "Select BOQ service", options: boqOptions(), onPick: (o) => newLine(o.item),
-					}) }) : null,
+					}) }) : addButton(),
 				] : [textField("work_done", "What was done *", "Areas, floors, activities and quantities completed today", 4)]),
 			]));
 
@@ -825,10 +882,11 @@
 			pages[2].append(el("div", { class: "card" }, [
 				el("h2", { text: report.can_edit ? "Check and send" : "Summary" }),
 				summaryBox,
+				addButton(),
 				textField("remarks", "Remarks (optional)", "Type here", 2),
 			]));
 			const overheads = el("div", { id: "overheads" }, report.overheads.map(overheadLine));
-			const grid = el("div", { id: "photos", class: "photos" }, report.photos.filter(loose).map(photoTile));
+			const grid = el("div", { id: "photos", class: "photos" }, report.photos.filter(loose).map((p) => photoTile(p)));
 			const picker = fileButton(grid, true);
 			const filled = otherMaterials.length || report.overheads.length || grid.children.length
 				|| report.equipment_used || report.plan_for_tomorrow || report.needs_from_office;
@@ -911,21 +969,27 @@
 				text: i === 2 && !report.can_edit ? "3. Summary" : text, onclick: () => showStep(i),
 			})));
 
+			drawBar();
+			window.scrollTo({ top: 0 });
+		}
+
+		function drawBar() {
 			// [text, action] of the main button on this screen
 			const sentTo = "Sent for approval ✅";
 			const main = report.can_edit
-				? [["Save attendance", () => send("save_site_report", "Saved", null, 1)], ["Next", () => send("save_site_report", "Saved", null, 2)], ["Send for approval", () => send("submit_site_report", sentTo)]][step]
+				? [["Save attendance", () => send("save_site_report", "Saved", null, 1)], ["Next", () => send("save_site_report", "Saved", null, 2)], ["Send for approval", () => confirmRepeats(lines) && send("submit_site_report", sentTo)]][step]
+				: extras().length && step > 0 ? ["Send new DPR for approval", sendExtras]
 				: step === 0 && report.approve_attendance
 					? [report.attendance_status === "Approved" ? "Save correction" : "Approve attendance", () => approve("attendance")]
 					: step === 1 && report.approve_dpr ? ["Approve DPR", () => approve("dpr")] : null;
 			const save = (step === 0 && report.approve_attendance && report.attendance_status !== "Approved") || (step === 1 && report.approve_dpr);
 			$("#bar").hidden = !main;
 			if (main) { $("#next").textContent = main[0]; $("#next").onclick = main[1]; }
-			$("#save").hidden = report.can_edit || !save;
-			window.scrollTo({ top: 0 });
+			$("#save").hidden = report.can_edit || !save || extras().length > 0;
 		}
 
 		async function approve(part) {
+			if (extras().length) return toast("First send or remove the new DPR", true);
 			if (part === "dpr" && !confirm("Approve the DPR? The material is deducted from the site stock.")) return;
 			// Only this part: the other one has its own approval
 			const only = may[part === "dpr" ? "attendance" : "dpr"];
@@ -940,6 +1004,8 @@
 		}
 
 		async function send(method, done, data, next, extra) {
+			// The page is drawn again from the server's answer, which does not have the new lines
+			if (method !== "add_dpr" && extras().length) return toast("First send or remove the new DPR", true);
 			for (const b of document.querySelectorAll(".bar button")) b.disabled = true;
 			try {
 				report = await call(method, { name: report.name, data: data || collect(), ...extra });
@@ -961,6 +1027,12 @@
 				report = await call("get_site_report", { name: boot.report }, true);
 				if (!report.can_edit) step = report.approve_attendance && report.attendance_status !== "Approved" ? 0 : report.approve_dpr ? 1 : 2;
 				render();
+				// "Add another DPR" in the chat
+				if (new URLSearchParams(location.search).get("add")) {
+					history.replaceState(null, "", location.pathname);
+					if (report.can_add_dpr) addAnother();
+					else if (!report.can_edit) toast("A DPR can no longer be added to this day. Ask the project manager.", true);
+				}
 			} catch (e) {
 				$("#app").innerHTML = "";
 				$("#app").append(el("div", { class: "card" }, el("p", { text: e.message })));

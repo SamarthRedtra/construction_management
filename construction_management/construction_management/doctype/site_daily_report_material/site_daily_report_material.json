@@ -11,7 +11,8 @@
   "source",
   "stock_entry",
   "boq_item",
-  "project_site"
+  "project_site",
+  "activity"
  ],
  "fields": [
   {
@@ -66,10 +67,18 @@
    "fieldtype": "Link",
    "label": "For Site",
    "options": "Project Sites"
+  },
+  {
+   "default": "1",
+   "description": "Tells apart several DPRs of the same BOQ Item and site on one day",
+   "fieldname": "activity",
+   "fieldtype": "Int",
+   "label": "Activity",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-12-29 12:00:00",
+ "modified": "2026-12-29 20:00:00.000000",
  "module": "Construction Management",
  "name": "Site Daily Report Material",
  "owner": "Administrator",

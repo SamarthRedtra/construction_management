@@ -317,6 +317,16 @@ def _add_material(usual: dict, row, last_qty) -> None:
 	)
 
 
+def activity(row) -> int:
+	"""1 for the first DPR of a BOQ item and site on the day, 2 and 3 for further ones."""
+	return cint(row.get("activity")) or 1
+
+
+def line_key(row) -> tuple:
+	"""What ties a material or photo to its BOQ line."""
+	return row.get("boq_item"), row.get("project_site") or None, activity(row)
+
+
 def incomplete_lines(report) -> list[str]:
 	"""What the submitted BOQ lines still need."""
 	lines = report.get("work_items") or []
