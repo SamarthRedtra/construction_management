@@ -8,6 +8,8 @@ Check (applies every change, verifies it, then undoes it; nothing is saved):
 Apply (take a backup first):
     bench --site <site> execute construction_management.scripts.correct_asset_stock_flags.run --kwargs "{'apply': 1}"
 
+Without SSH: construction_management.api.asset_correction (check, then apply).
+
 What happens to each item:
 - no active stock ledger entry (none, or only from cancelled documents): Maintain Stock off, stays a fixed asset;
 - listed in KEEP_AS_STOCK: stays a stock item, type becomes Stockable, Is Fixed Asset off;
@@ -19,6 +21,8 @@ What happens to each item:
 Stock ledger, bins and GL entries are never written. If their totals move, everything is rolled back.
 """
 
+import hashlib
+import json
 from unittest.mock import patch
 
 import frappe
@@ -46,33 +50,63 @@ REPLACE = {
 }
 NEW_CODE_SUFFIX = " - ASSET"
 DEFAULT_ASSET_CATEGORY = "Tools & Equipments"
+OLD_VALUES = ["is_stock_item", "is_fixed_asset", "asset_category", "controlled_item_type", "disabled"]
 
 
 def run(apply=0):
-	apply = cint(apply)
 	frappe.set_user("Administrator")
+	outcome = execute(apply=cint(apply))
+	_print(outcome["rows"], outcome["before"], outcome["after"])
+	print(f"\n{outcome['message']}")
+
+
+def execute(apply=False, check_id=None):
+	"""Make every change, verify it, and keep it only when `apply` is set and nothing went wrong.
+
+	With `check_id` (from an earlier check) it applies only if the plan is still the one that was checked.
+	"""
 	before = _totals()
 	rows = []
-	# Hooks must not commit half-way: either everything is right or nothing is kept.
-	with patch.object(frappe.db, "commit"):
-		for name in _affected():
-			rows.append(_correct(name))
-		after = _totals()
-	failed = [r for r in rows if r["result"].startswith("ERROR")]
-	same = before == after
-	_print(rows, before, after)
-	if apply and same and not failed:
-		frappe.db.commit()
-		print("\nAPPLIED.")
-	else:
-		frappe.db.rollback()
-		frappe.clear_cache(doctype="Item")
-		for name in [r["item"] for r in rows]:
-			frappe.clear_document_cache("Item", name)
-		if failed or not same:
-			print("\nNOT APPLIED: fix the errors above first. Nothing was saved.")
+	saved = False
+	try:
+		# Hooks must not commit half-way: either everything is right or nothing is kept.
+		with patch.object(frappe.db, "commit"):
+			for name in _affected():
+				old_values = frappe.db.get_value("Item", name, OLD_VALUES, as_dict=True)
+				rows.append({**_correct(name), "old_values": old_values})
+			after = _totals()
+		plan_id = _plan_id(rows)
+		failed = any(r["result"].startswith("ERROR") for r in rows)
+		if failed or before != after:
+			message = "NOT APPLIED: fix the errors above first. Nothing was saved."
+		elif not apply:
+			message = "CHECK ONLY: every change worked and was undone. Nothing was saved."
+		elif check_id and check_id != plan_id:
+			message = "NOT APPLIED: the data changed since the check. Check again and read the new list. Nothing was saved."
 		else:
-			print("\nCHECK ONLY: every change worked and was undone. Nothing was saved.")
+			frappe.db.commit()
+			saved = True
+			message = "APPLIED."
+	finally:
+		if not saved:
+			frappe.db.rollback()
+			frappe.clear_cache(doctype="Item")
+			for row in rows:
+				frappe.clear_document_cache("Item", row["item"])
+	return {
+		"applied": saved,
+		"can_apply": not failed and before == after,
+		"message": message,
+		"check_id": plan_id,
+		"rows": rows,
+		"before": before,
+		"after": after,
+	}
+
+
+def _plan_id(rows):
+	plan = [[str(r[key]) for key in ("item", "result", "qty", "open_orders", "unbilled", "drafts")] for r in rows]
+	return hashlib.sha256(json.dumps(plan).encode()).hexdigest()[:12]
 
 
 def _affected():
