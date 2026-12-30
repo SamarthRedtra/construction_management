@@ -14,7 +14,8 @@ from construction_management.dpr_bot import engine
 
 class DPRAssistant(AIEmployee):
 	key = "dpr_assistant"
-	title = "DPR Assistant"
+	title = engine.BOT_SHORT
+	other_names = (engine.BOT_NAME, engine.BOT_TITLE)
 	description = (
 		"Every evening asks the site engineer of each active project (Daily Roster) for the daily site report "
 		"in the project's Raven channel, checks it against the project's last days, asks why when material, "
@@ -56,3 +57,9 @@ class DPRAssistant(AIEmployee):
 
 	def on_answer(self, question) -> None:
 		engine.mirror_answer(question)
+
+
+def shown_name(doc, method=None) -> None:
+	"""Raven User before_validate: saving the Raven Bot writes its record name back; people see BOT_TITLE."""
+	if doc.type == "Bot" and doc.bot == engine.BOT_NAME and doc.full_name == engine.BOT_NAME:
+		doc.full_name = doc.first_name = engine.BOT_TITLE

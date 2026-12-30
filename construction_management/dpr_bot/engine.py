@@ -35,11 +35,15 @@ from construction_management.ai_employees.raven import as_bot_runner, post
 from construction_management.ai_employees.raven import ensure_member as _ensure_member
 from construction_management.ai_employees.raven import full_name as _full_name
 from construction_management.ai_employees.raven import mentions as _mentions
+from construction_management.dpr_bot import openrouter
 
 SETTINGS = "DPR Bot Settings"
 REPORT = "Site Daily Report"
 SUMMARY = "DPR Bot Daily Summary"
+#: The record of the bot. Chats, messages and settings point to it, so it stays; people see BOT_TITLE.
 BOT_NAME = "DPR Assistant"
+BOT_TITLE = "Aamaliya (Operations Bot)"
+BOT_SHORT = "Aamaliya"
 ENGINEER_ROLES = ("Engineer",)
 ESCALATION_ROLES = ("Project Coordinator", "Operations Manager")
 STEPS = ("ask", "follow_up", "ceo_report")
@@ -122,6 +126,10 @@ def tick(now=None) -> None:
 	if ask_at <= now < deadline:
 		ask(settings, today)
 	follow_up(settings, today, now)
+	if _by_chat(settings):
+		from construction_management.dpr_bot import conversation
+
+		conversation.retry_unread()
 	if now >= deadline:
 		ceo_report(settings, today)
 
@@ -131,7 +139,7 @@ def run_step(step: str, day=None, project: str | None = None) -> dict:
 	if step not in STEPS:
 		frappe.throw(_("Step must be one of {0}").format(", ".join(STEPS)))
 	if not ready():
-		frappe.throw(_("The DPR Assistant needs Raven and the Site Daily Report DocType."))
+		frappe.throw(_("Aamaliya needs Raven and the Site Daily Report DocType."))
 	settings = get_settings()
 	day = getdate(day) if day else getdate(now_datetime())
 	if step == "ask":
@@ -271,8 +279,27 @@ def post_reply(bot, channel_id: str, parent: str | None, html: str) -> str:
 	return post(bot, channel_id, html, parent)
 
 
+def _by_chat(settings=None) -> bool:
+	"""The report is taken by messages in the channel, so the bot sends no links to the form there."""
+	from construction_management.dpr_bot import conversation
+
+	return conversation.active(settings)
+
+
+def _chat_link(report: str) -> str:
+	"""Opens the report's thread in the personal chat of whoever clicks it (www/dpr_chat.py)."""
+	return f'<p>👉 <a href="{escape(get_url(f"/dpr-chat?report={report}"))}">{escape(_("Open the chat with Aamaliya"))}</a></p>'
+
+
 def _form_link(report_name: str, label: str) -> str:
 	return f'<a href="{escape(form_url(report_name))}">{escape(label)}</a>'
+
+
+def filled_line(report) -> str:
+	"""Says that the DPR is filled, with its numbers and the link to open it."""
+	names = [row.dpr for row in report.get("work_items") or [] if row.dpr]
+	text = _("The DPR is filled") + (f": {escape(', '.join(dict.fromkeys(names)))}" if names else "")
+	return f"<p>📄 {text}.<br>👉 {_form_link(report.name, _('Open the DPR'))}</p>"
 
 
 # ---------------------------------------------------------------- ask
@@ -328,9 +355,19 @@ def _ask_project(settings, project: str, day: date) -> dict:
 	lines.append(f"<p>👉 {link}</p>")
 	if not engineers:
 		lines.append("<p><em>No site engineer is set for this project (Project Team, role Engineer).</em></p>")
+	if _by_chat(settings):
+		from construction_management.dpr_bot import conversation
+
+		lines = [
+			f"<p>{greeting} 👷 {_('Time for the daily report of {0} ({1}).').format(f'<strong>{label}</strong>', formatdate(day))} "
+			+ (_("I wrote to you in my chat, please answer there.") if engineers else _("No site engineer is set for this project (Project Team, role Engineer)."))
+			+ "</p>" + _chat_link(report.name)
+		]
 	message = bot.send_message(channel_id, text="".join(lines))
 
 	report.db_set({"ask_message": message, "asked_at": now_datetime()}, update_modified=False)
+	if _by_chat(settings):
+		conversation.start(report, engineers)
 	activity.log(
 		employee().key, "Asked for site report", f"{len(engineers)} engineer(s), roster {roster.workers if roster else 0}",
 		project, (REPORT, report.name), engineers[0] if engineers else None, message,
@@ -453,7 +490,13 @@ def _follow_up_report(settings, report, number: int, last: bool) -> dict:
 		text = f"<p>{who} Still waiting for today's site report for <strong>{label}</strong> (reminder {number}).</p>"
 	if escalate_to:
 		text += f"<p>{_mentions(escalate_to)} please help make sure it is sent today.</p>"
-	text += f"<p>👉 {_form_link(report.name, _('Fill the site report'))}</p>"
+	if _by_chat(settings):
+		from construction_management.dpr_bot import conversation
+
+		conversation.remind(report, engineers)
+		text += _chat_link(report.name)
+	else:
+		text += f"<p>👉 {_form_link(report.name, _('Fill the site report'))}</p>"
 
 	message = post_reply(bot, report.channel_id, report.ask_message, text)
 	activity.log(
@@ -480,10 +523,10 @@ def acknowledge(report, first_submit: bool) -> None:
 	try:
 		thanks = (
 			f"<p>✅ Received, thank you {_mentions([report.submitted_by])}. "
-			f"Labour {cint(report.labour_worked)}"
+			f"Labour {_labour(report)}"
 			+ (f" + {cint(report.subcontractor_workers)} subcontractor" if cint(report.subcontractor_workers) else "")
 			+ f", staff {cint(report.staff_on_site)}, {len(report.materials)} material line(s), "
-			f"{len(report.photos)} photo(s).</p>"
+			f"{len(report.photos)} photo(s).</p>{filled_line(report)}"
 		)
 		activity.log(
 			employee().key, "Site report received", "on time" if cint(report.on_time) else "late",
@@ -495,8 +538,8 @@ def acknowledge(report, first_submit: bool) -> None:
 			outro = "<p>Please check:</p><ul>" + "".join(f"<li>{escape(c.detail)}</li>" for c in warnings) + "</ul>"
 		if not ask_questions(report, thanks, outro, now=report.submitted_at):
 			with as_bot_runner():
-				link = f"<p>{_form_link(report.name, _('Open the report'))}</p>" if warnings else ""
-				post_reply(get_bot(get_settings()), report.channel_id, report.ask_message, thanks + outro + link)
+				link = f"<p>{_form_link(report.name, _('Open the report'))}</p>" if warnings and not _by_chat() else ""
+				post_reply(get_bot(get_settings()), _answers_in(report), report.ask_message, thanks + outro + link)
 	except Exception:
 		frappe.log_error(title=f"DPR Assistant: acknowledgement failed for {report.name}")
 
@@ -531,14 +574,20 @@ def ask_questions(report, intro_html: str = "", outro_html: str = "", now=None) 
 	if not rows:
 		return 0
 	people = [report.submitted_by] if report.submitted_by else [u for u in (report.engineer_users or "").splitlines() if u]
-	outro = (outro_html or "") + f"<p>Or answer in the form: {_form_link(report.name, _('open the report'))}</p>"
+	outro = outro_html or ""
+	from construction_management.dpr_bot import chat, conversation
+
+	by_chat = conversation.by_chat_with(report)
+	if not _by_chat():
+		outro += f"<p>Or answer in the form: {_form_link(report.name, _('open the report'))}</p>"
 	result = questions.ask(
 		employee(),
-		channel_id=report.channel_id,
+		channel_id=_answers_in(report),
 		items=[{"key": c.key, "detail": c.detail, "question": c.question} for c in rows],
 		asked_to=people,
 		intro_html=intro_html or f"<p>{_mentions(people)} The updated report needs an explanation:</p>",
 		outro_html=outro,
+		how_html=f"<p>{_('Just type the reason here.') if len(rows) == 1 else _('Just type the reasons here (1. … 2. …).')}</p>" if by_chat else None,
 		reply_to=report.ask_message,
 		project=report.project,
 		reference=(REPORT, report.name),
@@ -550,7 +599,17 @@ def ask_questions(report, intro_html: str = "", outro_html: str = "", now=None) 
 		)
 		row.question_ref, row.answer_status = name, "Open"
 	report.db_set("questions_message", result["message"], update_modified=False)
+	if by_chat:
+		chat.expect_answers(by_chat, report.project, result["questions"], _answers_in(report))
 	return len(rows)
+
+
+def _answers_in(report) -> str:
+	"""The channel to talk about a sent report: the engineer's thread about it when it came from there."""
+	from construction_management.dpr_bot import conversation
+
+	user = conversation.by_chat_with(report)
+	return conversation.thread_for(report.name, user) if user else report.channel_id
 
 
 def mirror_answer(question) -> None:
@@ -597,7 +656,7 @@ def status_data(day, projects: list[str] | None = None) -> dict:
 		fields=[
 			"name", "project", "project_name", "company", "status", "on_time", "engineer_users",
 			"roster_workers", "labour_worked", "subcontractor_workers", "staff_on_site",
-			"asked_at", "follow_ups_sent", "escalated", "submitted_by", "submitted_at", "quality_flags",
+			"asked_at", "follow_ups_sent", "escalated", "submitted_by", "submitted_at", "quality_flags", "work_done",
 		],
 		order_by="project",
 	)
@@ -639,6 +698,7 @@ def status_data(day, projects: list[str] | None = None) -> dict:
 				"engineers": [_full_name(u) for u in engineers],
 				"roster_workers": cint(r.roster_workers),
 				"labour_worked": cint(r.labour_worked) if r.status == "Submitted" else None,
+				"no_work": _no_work(r),
 				"asked_at": str(r.asked_at) if r.asked_at else None,
 				"follow_ups_sent": cint(r.follow_ups_sent),
 				"escalated": bool(r.escalated),
@@ -671,6 +731,21 @@ def status_data(day, projects: list[str] | None = None) -> dict:
 		"projects": rows,
 		"ceo_report_sent_at": str(frappe.db.get_value(SUMMARY, {"report_date": day}, "sent_at") or "") or None,
 	}
+
+
+def _no_work(report) -> str | None:
+	""""No work today: rain" of a day without work."""
+	from construction_management.dpr_bot import checks
+
+	text = (report.get("work_done") or "").strip()
+	return text.splitlines()[0][:120] if text.startswith(checks.NO_WORK) else None
+
+
+def _labour(report) -> str:
+	"""Without a roster nobody is asked to count, so 0 would be wrong."""
+	number = cint(report.get("labour_worked"))
+	given = number or cint(report.get("roster_workers")) or report.get("no_work") or _no_work(report)
+	return str(number) if given else "not given"
 
 
 def _answer_status(c) -> str:
@@ -783,8 +858,10 @@ def _ceo_report_html(data: dict, day: date) -> str:
 		for r in done:
 			flags = f" · ⚠️ {len(r['points_to_check'])} point(s) to check" if r["points_to_check"] else ""
 			parts.append(
-				f"<li>{escape(r['label'])} — {escape(r['submitted_by'] or '')}, labour {r['labour_worked']}"
-				f" (roster {r['roster_workers']}){flags} · "
+				f"<li>{escape(r['label'])} — {escape(r['submitted_by'] or '')}, labour {_labour(r)}"
+				f" ({('roster ' + str(r['roster_workers'])) if r['roster_workers'] else 'no roster'})"
+				+ (f" · {escape(r['no_work'])}" if r["no_work"] else "")
+				+ f"{flags} · "
 				f'<a href="{escape(r["form"])}">open</a></li>'
 			)
 		parts.append("</ul>")
@@ -848,6 +925,11 @@ def settings_view(settings=None) -> dict:
 		"ceo_report_time": str(get_time(settings.ceo_report_time or "21:00:00"))[:5],
 		"ceo_users": [r.user for r in settings.ceo_users if r.user],
 		"bot": settings.bot or BOT_NAME,
+		"chat_report": bool(cint(settings.chat_report)),
+		"ai_model": settings.ai_model or "",
+		"voice_notes": bool(cint(settings.voice_notes)),
+		"voice_model": settings.voice_model or "",
+		"ai_key_is_set": openrouter.has_key(),
 		"checks": {
 			"ask_for_explanations": bool(cint(settings.ask_for_explanations)) if settings.ask_for_explanations is not None else True,
 			"baseline_days": cint(settings.baseline_days) or 14,
@@ -859,10 +941,13 @@ def settings_view(settings=None) -> dict:
 
 def update_settings(changes: dict) -> dict:
 	settings = get_settings()
-	simple = ("enabled", "pilot_mode", "require_roster", "escalate_on_last_follow_up", "ask_for_explanations")
+	simple = ("enabled", "pilot_mode", "require_roster", "escalate_on_last_follow_up", "ask_for_explanations", "chat_report", "voice_notes")
 	for key in simple:
 		if changes.get(key) is not None:
 			settings.set(key, 1 if changes[key] else 0)
+	for key in ("ai_model", "voice_model"):
+		if changes.get(key):
+			settings.set(key, changes[key].strip())
 	for key in ("ask_time", "ceo_report_time"):
 		if changes.get(key):
 			settings.set(key, parse_times(changes[key])[0].strftime("%H:%M:%S"))

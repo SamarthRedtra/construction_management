@@ -20,6 +20,9 @@ from frappe.utils import add_days, cint, flt, fmt_money, formatdate, getdate, no
 QUESTION, WARNING, INFO = "Question", "Warning", "Info"
 REPORT = "Site Daily Report"
 MIN_HISTORY_DAYS = 3  # below this the project has too little history to call anything unusual
+NO_WORK = "No work today"  # how the work of a day without any begins (conversation.py)
+# A day without work needs no answer to these
+IDLE = {"labour-roster", "no-photos", "short-work-done", "same-work-done", "no-material"}
 SIMILAR = 0.5  # word overlap for "the same blocker again"
 
 
@@ -65,8 +68,13 @@ def today_materials(report) -> dict[str, dict]:
 		key = material_key(line)
 		row = out.setdefault(
 			key, {"label": line.get("item_name") or line.get("item_code"), "item_code": line.get("item_code"),
-				"qty": 0.0, "erp_qty": 0.0, "site_qty": 0.0, "loose_qty": 0.0, "uom": line.get("uom")}
+				"qty": 0.0, "erp_qty": 0.0, "site_qty": 0.0, "loose_qty": 0.0, "uom": line.get("uom"), "bot_match": True}
 		)
+		# The product was picked (or not found) by the chat; the engineer only wrote what "said" has
+		if not (line.get("said") and (cint(line.get("suggested")) or not line.get("item_code"))):
+			row["bot_match"] = False
+		elif row["bot_match"]:
+			row["label"] = re.sub(r"\s+\d.*$", "", line.get("said"))  # "membrane 5 rolls" is about the membrane
 		row["qty"] += flt(line.get("qty"))
 		if line.get("source") == "Issued in ERP":
 			row["erp_qty"] += flt(line.get("qty"))
@@ -149,7 +157,11 @@ def run_checks(report, settings) -> list[dict]:
 	day = getdate(report.report_date)
 	checks: list[dict] = []
 
+	idle = (report.work_done or "").startswith(NO_WORK) and not report.get("work_items")
+
 	def add(key, check, severity, detail, question=None):
+		if idle and key in IDLE:
+			return
 		checks.append(
 			{
 				"key": key,
@@ -171,7 +183,7 @@ def run_checks(report, settings) -> list[dict]:
 	absent = [w for w in away.values() if w.get("status") == "Absent"]
 	if absent:
 		names = ", ".join(w.get("employee_name") or w.get("employee") for w in absent[:15])
-		many = roster and len(absent) > cfg.tolerance / 100 * roster
+		many = not idle and roster and len(absent) > cfg.tolerance / 100 * roster
 		add("absent", _("Absent workers"), WARNING if many else INFO, _("{0} absent: {1}").format(len(absent), names))
 	# People marked absent or moved already explain their part of the difference
 	if roster and abs(worked + len(away) - roster) > cfg.tolerance / 100 * roster:
@@ -230,7 +242,7 @@ def run_checks(report, settings) -> list[dict]:
 					),
 					_("Why was this much {0} needed today?").format(today["label"]),
 				)
-		elif not used and enough_history:
+		elif not used and enough_history and not today["bot_match"]:  # the approver checks the bot's own choice
 			add(
 				f"material-new:{key}",
 				_("New material"),

@@ -56,6 +56,10 @@ def ensure_dpr_bot():
 		return
 	_dpr_bot_setting_defaults()
 	if frappe.db.exists("Raven Bot", BOT_NAME):
+		user = frappe.db.get_value("Raven Bot", BOT_NAME, "raven_user")
+		if user and frappe.db.get_value("Raven User", user, "full_name") == BOT_NAME:
+			# dpr_bot.employee.shown_name puts the name people see
+			frappe.get_doc("Raven User", user).save(ignore_permissions=True)
 		return
 	try:
 		frappe.get_doc(

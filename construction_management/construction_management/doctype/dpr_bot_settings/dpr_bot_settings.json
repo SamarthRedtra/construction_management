@@ -23,6 +23,14 @@
   "attendance_approvers",
   "column_break_approval",
   "dpr_approvers",
+  "chat_section",
+  "chat_report",
+  "voice_notes",
+  "openrouter_api_key",
+  "column_break_chat",
+  "ai_model",
+  "voice_model",
+  "ai_zero_retention",
   "checks_section",
   "ask_for_explanations",
   "baseline_days",
@@ -36,7 +44,7 @@
    "fieldtype": "Check",
    "label": "Enabled",
    "default": "0",
-   "description": "When on, the DPR Assistant asks each project's site engineer for the daily site report, follows up and reports to the CEO."
+   "description": "When on, Aamaliya asks each project's site engineer for the daily site report, follows up and reports to the CEO."
   },
   {
    "fieldname": "bot",
@@ -146,6 +154,56 @@
    "options": "DPR Bot Recipient"
   },
   {
+   "fieldname": "chat_section",
+   "fieldtype": "Section Break",
+   "label": "Report by Chat (AI)"
+  },
+  {
+   "fieldname": "chat_report",
+   "fieldtype": "Check",
+   "label": "Take the Report by Chat",
+   "default": "0",
+   "description": "The bot tags the engineer in the project group and takes the report in the personal chat, from normal messages read with AI. The summary is posted in the group. When off, it sends the link to the form. The engineers' messages, and the project's worker, site, BOQ item and material names, go to OpenRouter. Rates, salaries and costs are never sent."
+  },
+  {
+   "fieldname": "voice_notes",
+   "fieldtype": "Check",
+   "label": "Take Voice Notes",
+   "default": "1",
+   "description": "With the report by chat: the engineer can also speak. The recording, and the project's place, worker, work and material names, go to OpenRouter to be written down in English; the text is shown under the recording."
+  },
+  {
+   "fieldname": "openrouter_api_key",
+   "fieldtype": "Password",
+   "label": "OpenRouter API Key",
+   "description": "From openrouter.ai, Keys. Save, then use the button Test AI Connection."
+  },
+  {
+   "fieldname": "column_break_chat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "ai_model",
+   "fieldtype": "Data",
+   "label": "AI Model",
+   "default": "anthropic/claude-haiku-5.5",
+   "description": "Model ID on openrouter.ai. It must support structured outputs. For harder messages try anthropic/claude-sonnet-5.6."
+  },
+  {
+   "fieldname": "voice_model",
+   "fieldtype": "Data",
+   "label": "Voice Model",
+   "default": "google/gemini-3.7-flash",
+   "description": "Model ID on openrouter.ai that takes audio and supports structured outputs."
+  },
+  {
+   "fieldname": "ai_zero_retention",
+   "fieldtype": "Check",
+   "label": "Zero Data Retention Only",
+   "default": "1",
+   "description": "Only use AI providers that do not keep the messages. Providers that may use the data are never used, also when this is off."
+  },
+  {
    "fieldname": "checks_section",
    "fieldtype": "Section Break",
    "label": "Checks"
@@ -185,7 +243,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-29 16:00:00",
+ "modified": "2026-12-30 18:30:00.000000",
  "module": "Construction Management",
  "name": "DPR Bot Settings",
  "owner": "Administrator",

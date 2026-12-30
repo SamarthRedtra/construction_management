@@ -103,6 +103,7 @@ def ask(
 	asked_to: list[str],
 	intro_html: str = "",
 	outro_html: str = "",
+	how_html: str | None = None,
 	reply_to: str | None = None,
 	project: str | None = None,
 	reference: tuple[str, str] | None = None,
@@ -116,7 +117,7 @@ def ask(
 	parts = [intro_html, f"<p>❓ {len(items)} question(s):</p><ol>"]
 	for item in items:
 		parts.append(f"<li>{escape(item.get('detail') or '')}<br><strong>{escape(item['question'])}</strong></li>")
-	parts.append("</ol><p>Reply to this message with your answers (1. … 2. …).</p>")
+	parts.append("</ol>" + (how_html or "<p>Reply to this message with your answers (1. … 2. …).</p>"))
 	parts.append(outro_html)
 	with as_bot_runner():
 		message = post(employee.bot(), channel_id, "".join(p for p in parts if p), reply_to)
@@ -270,7 +271,8 @@ def questions_behind(doc) -> list:
 
 def on_raven_message(doc, method=None) -> None:
 	"""Raven Message after_insert: a reply to an AI employee's questions is saved and judged."""
-	if cint(doc.is_bot_message) or doc.message_type != "Text" or not frappe.db.exists("DocType", DOCTYPE):
+	kinds = ("Text",) if method else ("Text", "File")  # a File comes from voice.hear, written down
+	if cint(doc.is_bot_message) or doc.message_type not in kinds or not frappe.db.exists("DocType", DOCTYPE):
 		return
 	rows = questions_behind(doc)
 	if not rows:

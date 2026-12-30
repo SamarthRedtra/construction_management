@@ -21,7 +21,9 @@ from frappe.utils import now_datetime
 class AIEmployee:
 	#: Short, stable id, e.g. "dpr_assistant" (used by Claude and in the logs).
 	key: str = ""
-	#: What people see, e.g. "DPR Assistant".
+	#: Earlier or longer names that are accepted too.
+	other_names: tuple = ()
+	#: What people see, e.g. "Aamaliya".
 	title: str = ""
 	#: One or two sentences: the job this employee does.
 	description: str = ""
@@ -45,6 +47,10 @@ class AIEmployee:
 
 	def bot_name(self) -> str:
 		return self.settings().get("bot") or self.title
+
+	def shown_to(self, user: str) -> bool:
+		"""Whether this person sees the bot in Raven's sidebar without looking for it."""
+		return True
 
 	def bot(self):
 		from construction_management.ai_employees.raven import get_bot

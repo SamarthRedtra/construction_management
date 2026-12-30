@@ -24,6 +24,12 @@ def at(hhmm: str, day=DAY) -> datetime:
 	return datetime.combine(getdate(day), datetime.strptime(hhmm, "%H:%M").time())
 
 
+def _remove_threads(report: str) -> None:
+	for thread in frappe.get_all("Raven Channel", {"linked_doctype": engine.REPORT, "linked_document": report}, pluck="name"):
+		frappe.delete_doc("Raven Channel", thread, force=True, ignore_permissions=True)
+		frappe.db.delete("Raven Message", {"name": thread})
+
+
 def _user(email: str, first_name: str) -> str:
 	if not frappe.db.exists("User", email):
 		# Frappe stops at 60 new users an hour, which a few test runs in a row reach.
@@ -136,6 +142,7 @@ class DPRBotTestCase(IntegrationTestCase):
 		settings.save(ignore_permissions=True)
 		frappe.db.commit()
 		for name in frappe.get_all(engine.REPORT, filters={"project": ["in", [cls.project, cls.idle_project]]}, pluck="name"):
+			_remove_threads(name)
 			frappe.delete_doc(engine.REPORT, name, force=True, ignore_permissions=True)
 		for project in (cls.project, cls.idle_project):
 			frappe.db.delete(questions.DOCTYPE, {"project": project})
@@ -171,7 +178,14 @@ class DPRBotTestCase(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		# The form with links is tested here, whatever is switched on at this site; test_dpr_conversation tests the chat
+		self.addCleanup(frappe.db.commit)
+		self.addCleanup(
+			frappe.db.set_single_value, engine.SETTINGS, "chat_report", frappe.db.get_single_value(engine.SETTINGS, "chat_report") or 0
+		)
+		frappe.db.set_single_value(engine.SETTINGS, "chat_report", 0)
 		for name in frappe.get_all(engine.REPORT, filters={"project": ["in", [self.project, self.idle_project]]}, pluck="name"):
+			_remove_threads(name)
 			frappe.delete_doc(engine.REPORT, name, force=True, ignore_permissions=True)
 		if frappe.db.exists(engine.SUMMARY, str(DAY)):
 			frappe.delete_doc(engine.SUMMARY, str(DAY), force=True, ignore_permissions=True)
@@ -375,7 +389,7 @@ class TestDPRBot(DPRBotTestCase):
 		report = self._ask()
 		self._tick("21:05")
 		summary = frappe.get_doc(engine.SUMMARY, str(DAY))
-		self.assertEqual(summary.missing, frappe.db.count(engine.REPORT, {"report_date": DAY, "status": ["!=", "Submitted"]}))
+		self.assertEqual(summary.missing, frappe.db.count(engine.REPORT, {"report_date": DAY, "status": ["!=", "Submitted"], "project": ["in", [self.project, self.idle_project]]}))
 		self.assertIn(self.ceo, summary.recipients)
 		dms = self._ceo_messages()
 		self.assertEqual(len(dms), 1)
@@ -387,7 +401,13 @@ class TestDPRBot(DPRBotTestCase):
 
 	def test_pending_reports_become_missed_next_day(self):
 		report = self._ask()
-		self._tick("00:05", add_days(DAY, 1))
+		# The real reports of the site are not part of the test
+		others = frappe.get_all(engine.REPORT, filters={"status": "Pending", "name": ["!=", report.name]}, pluck="name")
+		try:
+			self._tick("00:05", add_days(DAY, 1))
+		finally:
+			for name in others:
+				frappe.db.set_value(engine.REPORT, name, "status", "Pending", update_modified=False)
 		report.reload()
 		self.assertEqual(report.status, "Missed")
 

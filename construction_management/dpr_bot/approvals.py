@@ -14,9 +14,9 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.utils import flt, format_datetime, formatdate, now_datetime, strip_html
+from frappe.utils import cint, flt, format_datetime, formatdate, now_datetime, strip_html
 
-from construction_management.dpr_bot import engine, form_data
+from construction_management.dpr_bot import checks, engine, form_data
 
 REPORT = engine.REPORT
 DPR = "Daily Progress Record"
@@ -94,7 +94,9 @@ def snapshot(report) -> dict:
 	for w in report.get("workers") or []:
 		status = f"{_('Moved to')} {w.moved_to}" if w.status == "Moved" else w.status
 		times = " ".join(t for t in (form_data.hhmm(w.get("time_in")), form_data.hhmm(w.get("time_out"))) if t)
-		out[f"{w.employee_name} ({w.get('shift') or 'Day'})"] = f"{status} {times}".strip()
+		if flt(w.get("extra_hours")):
+			times += f" +{flt(w.extra_hours):g} h"
+		out[f"{w.employee_name} ({w.get('staff_role') or w.get('shift') or 'Day'})"] = f"{status} {times.strip()}".strip()
 	for field in ("day_in", "day_out", "night_in", "night_out"):
 		out[report.meta.get_label(field)] = form_data.hhmm(report.get(field)) or "-"
 	for field in ("subcontractor_workers", "staff_on_site", "remarks"):
@@ -275,6 +277,8 @@ def _write_draft(report, row) -> None:
 	remarks = [_("Site report {0}").format(report.name), (report.remarks or "").strip()]
 	if form_data.activity(row) > 1:
 		remarks.insert(1, _("Activity {0}").format(form_data.activity(row)))
+	if cint(row.get("people_said")):
+		remarks.append(_("People on this work: {0}").format(cint(row.people_said)))
 	if unlisted:
 		remarks.append(_("Material not in the item list: {0}").format(", ".join(unlisted)))
 	doc.update(
@@ -291,7 +295,7 @@ def _write_draft(report, row) -> None:
 		}
 	)
 	# No labour here: labour on a DPR posts journal entries, and DPRs have carried none since October 2026.
-	doc.set("absent_employees", [{"employee": w.employee} for w in report.workers if w.status == "Absent"])
+	doc.set("absent_employees", [{"employee": w.employee} for w in form_data.labourers(report, "Absent")])
 	doc.set(
 		"materials",
 		[
@@ -442,6 +446,15 @@ def check_approved_lines(report, before: dict) -> None:
 # ---------------------------------------------------------------- telling the approvers
 
 
+def suggestions(report) -> list[str]:
+	"""BOQ items and materials the bot chose by itself, which the approver has to check."""
+	return [
+		f"{row.get('said') or '-'} → {row.get('label') or row.get('item_name')}"
+		for row in [*(report.get("work_items") or []), *(report.get("materials") or [])]
+		if cint(row.get("suggested"))
+	]
+
+
 def message_starts(part: str) -> tuple[str, str]:
 	"""How the message to an approver starts, before and after the approval."""
 	if part == ATTENDANCE:
@@ -456,12 +469,20 @@ def approver_message(report, part: str) -> str:
 	if part == ATTENDANCE:
 		counts = form_data.counts(report)
 		about += " " + _("{0} present, {1} absent, {2} moved.").format(counts["Present"], counts["Absent"], counts["Moved"])
+		if (report.work_done or "").startswith(checks.NO_WORK):
+			about += f" {escape(report.work_done)}."
 	else:
 		names = [r.dpr for r in report.get("work_items") or []]
 		about += " " + _("{0} BOQ item(s).").format(len(names))
 		ready = frappe.db.count(DPR, {"name": ["in", [n for n in names if n] or [""]], "docstatus": 1})
 		if ready and report.get(STATUS[part]) != APPROVED:
 			about += " " + _("{0} already approved, {1} to approve.").format(ready, len(names) - ready)
+		matched = len(suggestions(report))
+		if matched:
+			about += " " + _("Please check {0} match(es) the bot made by itself.").format(matched)
+		differences = form_data.stock_differences(report)
+		if differences:
+			about += " ⚠️ " + _("Site stock differs: {0}.").format(escape("; ".join(differences[:5])))
 	done = report.get(STATUS[part]) == APPROVED
 	if done:
 		by, at = report.get(f"{part}_approved_by"), report.get(f"{part}_approved_at")

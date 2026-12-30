@@ -11,13 +11,14 @@ to say so. The text is updated in place: nobody is notified or mentioned again, 
 from __future__ import annotations
 
 import re
+from html import escape
 
 import frappe
 from bs4 import BeautifulSoup
 from frappe import _
-from frappe.utils import now
+from frappe.utils import formatdate, now
 
-from construction_management.dpr_bot import approvals, chat, engine
+from construction_management.dpr_bot import approvals, chat, conversation, engine
 
 REPORT = engine.REPORT
 MESSAGE = "Raven Message"
@@ -32,6 +33,17 @@ def on_report_change(report) -> None:
 
 def on_report_deleted(report) -> None:
 	_enqueue(report)
+
+
+def close_threads(report) -> None:
+	"""Before a report is deleted: its threads stay to read, but belong to no report any more."""
+	for thread in frappe.get_all("Raven Channel", {"is_thread": 1, "linked_doctype": REPORT, "linked_document": report.name}, pluck="name"):
+		frappe.db.set_value("Raven Channel", thread, {"linked_doctype": None, "linked_document": None}, update_modified=False)
+		frappe.clear_document_cache("Raven Channel", thread)
+		message = frappe.db.get_value(MESSAGE, thread, ["name", "channel_id"], as_dict=True)
+		if message:
+			title = f"<strong>{escape(engine._project_label(report.project))}</strong>, {formatdate(report.report_date)}"
+			_store(message, f"<p>{title}</p><p>{_('(report deleted)')}</p>", live=True)
 
 
 def _enqueue(report) -> None:
@@ -63,7 +75,7 @@ def refresh(report: str | None = None, since=None, live: bool = True) -> int:
 	filters = [["is_bot_message", "=", 1], ["text", "like", f'%/site-report/{report}"%' if report else "%/site-report/%"]]
 	if since:
 		filters.append(["creation", ">=", since])
-	reports, changed = {}, 0
+	reports, changed = {}, _refresh_cards(report, live)
 	for message in frappe.get_all(MESSAGE, filters=filters, fields=["name", "channel_id", "text"]):
 		try:
 			text = render(message.text, message.channel_id, reports, only=report)
@@ -71,6 +83,21 @@ def refresh(report: str | None = None, since=None, live: bool = True) -> int:
 			frappe.log_error(title=f"DPR Assistant: could not update chat message {message.name}")
 			continue
 		if text and text != message.text:
+			_store(message, text, live)
+			changed += 1
+	return changed
+
+
+def _refresh_cards(report: str | None, live: bool) -> int:
+	"""The message in the main chat that carries a report's thread."""
+	filters = {"is_thread": 1, "linked_doctype": REPORT, "linked_document": report or ["is", "set"]}
+	changed = 0
+	for thread in frappe.get_all("Raven Channel", filters=filters, fields=["name", "linked_document"]):
+		message = frappe.db.get_value(MESSAGE, thread.name, ["name", "channel_id", "text"], as_dict=True)
+		if not message:
+			continue
+		text = conversation.card(frappe.get_doc(REPORT, thread.linked_document))
+		if text != message.text:
 			_store(message, text, live)
 			changed += 1
 	return changed
@@ -182,7 +209,7 @@ def _table_row(row, report, channel_id: str) -> bool:
 
 
 def _people(channel_id: str) -> set:
-	channel = frappe.db.get_value("Raven Channel", channel_id, ["dm_user_1", "dm_user_2"], as_dict=True)
+	channel = chat.dm_of(channel_id)
 	users = chat._chat_users(channel) if channel else set()
 	return {u for u in users if u and frappe.db.exists("User", u)}
 

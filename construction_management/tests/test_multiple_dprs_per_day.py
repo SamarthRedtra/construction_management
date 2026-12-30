@@ -244,3 +244,71 @@ class TestMultipleDPRsPerDay(IntegrationTestCase):
 			done = site_report.dpr_add(**asked, confirm=True)
 		self.assertEqual((done["done"], done["dpr_approval"], [w["qty"] for w in done["work"]]), (True, "Waiting", [5, 7]))
 		self.assertEqual([(m["qty"], m["activity"]) for m in done["materials"]], [(2, 1), (3, 2)])
+
+	# -------------------------------------------------------------- people: roster staff, extra employees, extra hours
+
+	def _person(self, name, shift="Labour Shift"):
+		return self._new(
+			"Employee", first_name=name, gender="Male", date_of_birth="1990-01-01", date_of_joining="2024-01-01",
+			company=COMPANY, status="Active", default_shift=shift,
+		)  # fmt: skip
+
+	def test_engineer_foreman_and_extra_people_get_check_ins(self):
+		from construction_management.dpr_bot import checkins, form_data
+
+		key = frappe.generate_hash(length=5)
+		worker, engineer, supervisor, typed, extra = (self._person(f"{n} {key}") for n in ("Wasim", "Eng", "Sup", "Typed", "Extra"))
+		roster = frappe.get_doc(
+			{
+				"doctype": "Daily Roster", "date": today(), "project": self.project, "company": COMPANY, "engineer": engineer,
+				"custom_supervisor": supervisor, "workers": [{"employee": worker}],
+			}
+		)  # fmt: skip
+		roster.insert(ignore_permissions=True, ignore_mandatory=True)
+		roster.db_set("custom_foreman", f"typed {key.upper()} - Nobody Known")  # some rosters have the names only as text
+		report = engine.new_report(self.project, today(), None, None, [])
+		form = api.get_site_report(report.name)
+		self.assertEqual({w["employee"]: w["staff_role"] for w in form["workers"]}, {worker: "", engineer: "Engineer", supervisor: "Foreman", typed: "Foreman"})
+		self.assertEqual(form["staff_not_found"], ["Nobody Known"])
+		offered = {p["employee"]: p for p in api.search_workers(report.name)}
+		self.assertTrue(offered[extra]["overtime"])
+		self.assertFalse({worker, engineer, supervisor, typed} & set(offered))
+		people = [*form["workers"], {"employee": extra}]
+		for w in people:
+			w["extra_hours"] = {worker: 2, engineer: 1}.get(w["employee"], 0)
+		data = {"workers": people, "day_in": "06:00", "day_out": "17:00", "work_items": [{"boq_item": self.boq_item, "project_site": self.sites[0], "qty": 1}]}
+		with patch.object(approvals, "notify"):
+			out = api.submit_site_report(report.name, data)
+		self.assertEqual(out["labour_worked"], 2)  # the worker and the extra one
+		result = api.approve_attendance(report.name, None, 1)["checkin_result"]
+		self.assertEqual((result["created"], result["skipped"]), (5, []))
+		outs = {c.employee: f"{c.time:%H:%M}" for c in checkins.made(frappe.get_doc(engine.REPORT, report.name)) if c.log_type == "OUT"}
+		self.assertEqual(outs, {worker: "19:00", engineer: "18:00", supervisor: "17:00", typed: "17:00", extra: "17:00"})
+		# The overtime HRMS will pay from these check-ins: 13 hours on a 9 hour shift
+		from hrms.hr.doctype.employee_checkin.employee_checkin import get_overtime_data
+
+		log = frappe.get_last_doc("Employee Checkin", {"employee": worker, "log_type": "OUT"})
+		self.assertEqual(log.shift, form_data.LABOUR_SHIFT)
+		self.assertEqual(get_overtime_data(log.shift, 13).get("actual_overtime_duration"), 4)
+
+	def test_switching_the_boq_service_keeps_the_rest_of_the_line(self):
+		other = self._new(
+			"BOQ Item", parent_bill=frappe.db.get_value("BOQ Item", self.boq_item, "parent_bill"), project=self.project,
+			project_boq=frappe.db.get_value("BOQ Item", self.boq_item, "project_boq"), label="Wall", description="Wall",
+			unit="Nos", total_qty=100, rate=5,
+		)  # fmt: skip
+		name = self._sent_report()
+		first = api.get_site_report(name)
+		place = {"boq_item": other, "project_site": self.sites[0], "activity": 1}
+		data = {"work_items": [{**first["work_items"][0], **place}], "materials": [{**m, **place} for m in first["materials"]]}
+		out = api.save_site_report(name, data)
+		line = out["work_items"][0]
+		self.assertEqual((line["boq_item"], line["label"], line["qty"], out["materials"][0]["qty"]), (other, "Wall", 5, 2))
+		self.assertEqual(frappe.get_all(DPR, {"project": self.project}, pluck="name"), [line["dpr"]])  # no draft of the wrong item
+		self.assertEqual(frappe.db.get_value(DPR, line["dpr"], ["boq_item", "area_covered"]), (other, 5))
+		if "erp_ai" in frappe.get_installed_apps():
+			from erp_ai.api import site_report
+
+			back = site_report.dpr_fill(self.project, work=[{"boq_item": "Wall", "site": "V-56", "change_to": "Roof"}])
+			self.assertEqual([(w["label"], w["qty"]) for w in back["work"]], [("Roof", 5)])
+			self.assertEqual([(m["boq_item"], m["qty"]) for m in back["materials"]], [(self.boq_item, 2)])

@@ -27,16 +27,17 @@ def get_employee(key: str) -> AIEmployee:
 	employees = get_employees()
 	found = employees.get((key or "").strip())
 	if not found:
-		# accept the title too ("DPR Assistant")
-		found = next((e for e in employees.values() if e.title.lower() == (key or "").strip().lower()), None)
+		# accept the title and earlier names too ("Aamaliya", "DPR Assistant")
+		wanted = (key or "").strip().lower()
+		found = next((e for e in employees.values() if wanted in [n.lower() for n in (e.title, *e.other_names)]), None)
 	if not found:
 		frappe.throw(_("No AI employee {0}. Available: {1}").format(key, ", ".join(employees) or "none"))
 	return found
 
 
 def raven_default_bots() -> list[str]:
-	"""Raven Users of the enabled AI employees: every Raven user sees them in the sidebar (Raven hook)."""
-	bots = [e.bot_name() for e in get_employees().values() if e.enabled()]
+	"""Raven Users of the enabled AI employees that this person sees in the sidebar (Raven hook)."""
+	bots = [e.bot_name() for e in get_employees().values() if e.enabled() and e.shown_to(frappe.session.user)]
 	return frappe.get_all("Raven Bot", filters={"name": ["in", bots or [""]], "raven_user": ["is", "set"]}, pluck="raven_user")
 
 

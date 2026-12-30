@@ -2,7 +2,7 @@
 
 An AI employee is a Raven bot that does a recurring job. It asks people, checks what they send, chases them, and asks "why?" when something looks wrong. If someone gives no answer or a vague one, it escalates the point to the CEO's personal Raven chat, and it reports to the CEO. You see and control everything from Claude.
 
-The first one is the **DPR Assistant**. Every evening it asks each site engineer for the daily site report.
+The first one is **Aamaliya**. Every evening it asks each site engineer for the daily site report.
 
 ## 1. One-time setup
 
@@ -13,7 +13,7 @@ The first one is the **DPR Assistant**. Every evening it asks each site engineer
    bench start                      # http://skada.local:8002
    ```
 2. **Pick one project** that has no Material Issue today. Under **Project Team**, add one row with **Role = Engineer** and an Employee whose **User ID** is a test user you can log in as (the "engineer"). The project's Raven channel is created if it is missing.
-3. **Set up the DPR Assistant.** Open Desk → **DPR Bot Settings** and set:
+3. **Set up Aamaliya.** Open Desk → **DPR Bot Settings** and set:
    - **Enabled** ✔ and **Pilot mode** ✔;
    - **Pilot projects**: only your project;
    - **CEO users**: you.
@@ -25,10 +25,10 @@ The first one is the **DPR Assistant**. Every evening it asks each site engineer
 
 | Step | You do | You should see |
 |---|---|---|
-| 1. Ask | Tell Claude: *"Run the DPR Assistant step ask for project 1188"* (use your project ID). | In the project's Raven channel, the bot tags the engineer and posts a link to the site report form. |
+| 1. Ask | Tell Claude: *"Run Aamaliya step ask for project 1188"* (use your project ID). | In the project's Raven channel, the bot tags the engineer and posts a link to the site report form. |
 | 2. Submit | Log in as the engineer (incognito window). In Raven, open the link and fill labour = 8 and work done; leave material empty and add no photos. Submit. | The bot replies "Received". It asks: *"What did the team work on without using material?"* and warns that there are no photos. |
 | 3. Vague answer | As the engineer, use **Reply** on the bot's question message in Raven, and send `ok`. A plain message in the channel is not read as an answer. | The bot says this does not explain it and asks once more for the specific reason. |
-| 4. CEO report | Tell Claude: *"Run the DPR Assistant step ceo_report"*. | You get 2 personal Raven messages from the bot: the daily summary, then **"Not explained"**, with the question, the "ok" answer, why it is not enough and a link. The site channel is told the point went to management. |
+| 4. CEO report | Tell Claude: *"Run Aamaliya step ceo_report"*. | You get 2 personal Raven messages from the bot: the daily summary, then **"Not explained"**, with the question, the "ok" answer, why it is not enough and a link. The site channel is told the point went to management. |
 | 5. Late answer | As the engineer, reply to any of the bot's messages about the question: `Cleaning and scaffolding on level 2 before tomorrow's insulation`. | You get a personal message: **"Now explained"**. |
 | 6. Report in Claude | Use the **AI team report** prompt (+ menu), or ask *"what did the AI employees do today and what is not explained?"* | The bots, today's numbers, the open points, and a timeline with Raven links. |
 | 7. Close a point (instead of step 5) | Tell Claude: *"Close that question, note: spoke to the engineer"*. | The question is Resolved. The bot posts your note in the project channel. |
@@ -59,7 +59,7 @@ Push notifications are off on a developer-mode site. Open Raven to see the messa
 In Claude, use these tools:
 - `ai_employees`, `ai_employee_questions` and `ai_employee_activity` to read;
 - `ai_employee_run` and `ai_employee_resolve` to act. Claude asks before it uses these two;
-- `dpr_status`, `site_daily_reports` and `dpr_bot_settings` for the DPR Assistant itself.
+- `dpr_status`, `site_daily_reports` and `dpr_bot_settings` for Aamaliya itself.
 
 ## 5. Adding the next AI employee (for developers)
 

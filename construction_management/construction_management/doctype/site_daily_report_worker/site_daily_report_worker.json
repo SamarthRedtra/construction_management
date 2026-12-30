@@ -13,6 +13,8 @@
   "moved_from",
   "time_in",
   "time_out",
+  "extra_hours",
+  "staff_role",
   "on_roster"
  ],
  "fields": [
@@ -76,6 +78,21 @@
    "label": "Out (if different)"
   },
   {
+   "fieldname": "extra_hours",
+   "fieldtype": "Float",
+   "label": "Extra Hours",
+   "description": "Added after the out time; only for people on the Labour Shift",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "staff_role",
+   "fieldtype": "Select",
+   "label": "Site Staff",
+   "options": "\nEngineer\nForeman",
+   "read_only": 1,
+   "description": "Engineer or foreman of the Daily Roster; not counted as labour"
+  },
+  {
    "fieldname": "on_roster",
    "fieldtype": "Check",
    "label": "On Roster",
@@ -84,7 +101,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-29 16:00:00",
+ "modified": "2026-12-30 13:00:00.000000",
  "module": "Construction Management",
  "name": "Site Daily Report Worker",
  "owner": "Administrator",

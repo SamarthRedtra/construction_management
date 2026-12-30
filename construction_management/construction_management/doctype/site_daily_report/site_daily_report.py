@@ -27,6 +27,12 @@ class SiteDailyReport(Document):
 
 		chat_status.on_report_change(self)
 
+	def on_trash(self):
+		from construction_management.dpr_bot import chat_status
+
+		if chat_status.engine.ready():
+			chat_status.close_threads(self)
+
 	def after_delete(self):
 		from construction_management.dpr_bot import chat_status
 

@@ -59,6 +59,10 @@
 		.shifts button { flex: 1; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); cursor: pointer; }
 		.shifts button.on { border: 2px solid var(--brand); font-weight: 600; }
 		.zone { border: 1px dashed #b8c0cc; border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+		.zone.staff h3 { color: var(--brand); } .zone.staff { border-style: solid; }
+		input.hours { width: 84px; flex: none; margin: 0; text-align: center; }
+		.change { border: 0; background: none; color: var(--brand); font: inherit; font-size: 14px; font-weight: 600; padding: 4px 8px; cursor: pointer; }
+		.person.subs { margin-top: 8px; } .person.subs .who { cursor: default; }
 		.zone.over { background: #eff6ff; border-color: var(--brand); }
 		.zone h3 { margin: 0 0 8px; font-size: 15px; }
 		.zone.Present h3 { color: var(--ok); } .zone.Absent h3 { color: var(--bad); }
@@ -276,9 +280,12 @@
 		const DAY = "Day", NIGHT = "Night";
 		let shift = DAY;
 		const may = { attendance: false, dpr: false };
-		const inShift = (status) => report.workers.filter((w) => w.shift === shift && (!status || w.status === status));
+		// The engineer and foremen are listed apart and are not labour
+		const labour = () => report.workers.filter((w) => !w.staff_role);
+		const staff = () => report.workers.filter((w) => w.staff_role);
+		const inShift = (status) => labour().filter((w) => w.shift === shift && (!status || w.status === status));
 		// One entry per person: someone on both shifts counts once
-		const present = () => [...new Map(report.workers.filter((w) => w.status === "Present").map((w) => [w.employee, w])).values()];
+		const present = () => [...new Map(labour().filter((w) => w.status === "Present").map((w) => [w.employee, w])).values()];
 		const siteLabel = (name) => (report.projects.find((p) => p.name === name) || { label: name }).label;
 		const attendanceBox = el("div", { id: "attendance" });
 
@@ -286,6 +293,7 @@
 			if (status === "Moved") return pickMove(w);
 			w.status = status;
 			w.moved_to = null;
+			if (status !== "Present") w.extra_hours = 0;
 			drawAttendance();
 		}
 
@@ -293,14 +301,14 @@
 			openSheet({
 				title: "Moved to which site?", selected: w.moved_to,
 				options: report.projects.map((p) => ({ label: p.label, value: p.name })),
-				onPick: (o) => { w.status = "Moved"; w.moved_to = o.value; drawAttendance(); },
+				onPick: (o) => { w.status = "Moved"; w.moved_to = o.value; w.extra_hours = 0; drawAttendance(); },
 			});
 		}
 
 		function personCard(w) {
 			const own = [w.time_in && "in " + w.time_in, w.time_out && "out " + w.time_out].filter(Boolean).join(", ");
 			const there = w.status === "Absent" && (report.elsewhere[w.employee] || []);
-			const about = [w.designation, own, w.moved_from && "from " + siteLabel(w.moved_from), there && there.length ? "present at " + there.map(siteLabel).join(", ") : ""];
+			const about = [w.staff_role, w.staff_role && w.status === "Absent" && "ABSENT", w.designation, own, w.extra_hours && "+" + w.extra_hours + " h extra", w.moved_from && "from " + siteLabel(w.moved_from), there && there.length ? "present at " + there.map(siteLabel).join(", ") : ""];
 			const button = {
 				Present: ["Absent", () => setStatus(w, "Absent")],
 				Absent: ["Present", () => setStatus(w, "Present")],
@@ -333,7 +341,7 @@
 				box.classList.remove("over");
 				const w = dragged;
 				dragged = null;
-				if (w && w.status !== status) setStatus(w, status);
+				if (w && w.status !== status && !(w.staff_role && status === "Moved")) setStatus(w, status);
 			});
 			return box;
 		}
@@ -351,8 +359,12 @@
 				w.status === "Present" ? el("div", {}, [
 					el("div", { class: "hint", text: "Only if different from the site time." }),
 					el("div", { class: "grid" }, [time("time_in", "In"), time("time_out", "Out")]),
+					w.overtime ? el("div", {}, [
+						el("label", { text: "Extra hours" }), hoursInput(w),
+						el("div", { class: "hint", text: "Added after the out time." }),
+					]) : el("div", { class: "hint", text: "Extra hours are only for people on the Labour Shift." }),
 				]) : null,
-				...["Present", "Absent", "Moved"].filter((x) => x !== w.status || x === "Moved").map((x) => el("button", {
+				...["Present", "Absent", "Moved"].filter((x) => !(w.staff_role && x === "Moved")).filter((x) => x !== w.status || x === "Moved").map((x) => el("button", {
 					class: "option", type: "button", text: { Present: "Mark present", Absent: "Mark absent", Moved: "Moved to another site…" }[x],
 					onclick: () => { close(); setStatus(w, x); },
 				})),
@@ -364,24 +376,77 @@
 			document.body.append(sheet);
 		}
 
-		function addPeople() {
-			const here = new Set(inShift().map((w) => w.employee));
-			const others = [...new Map(report.workers.filter((w) => !here.has(w.employee)).map((w) => [w.employee, w])).values()];
-			const option = (e) => ({ label: e.employee_name, side: e.designation || e.employee, value: e.employee, search: e.employee, person: e });
+		const cleanHours = (v) => Math.min(Math.max(Number(v) || 0, 0), report.max_extra_hours);
+		function hoursInput(w, changed) {
+			const input = el("input", { type: "number", inputmode: "decimal", min: "0", max: String(report.max_extra_hours), step: "0.5", placeholder: "0", value: w.extra_hours || "", class: "hours", "aria-label": "Extra hours of " + w.employee_name });
+			input.addEventListener("input", () => { w.extra_hours = cleanHours(input.value); if (changed) changed(); });
+			input.addEventListener("change", () => (input.value = w.extra_hours || ""));
+			return input;
+		}
+
+		const workedLate = () => report.workers.filter((w) => w.overtime && w.status === "Present" && w.shift === shift);
+
+		// Extra hours of the whole crew in one place
+		function extraHours() {
+			const people = workedLate();
+			const close = () => { sheet.remove(); drawAttendance(); };
+			const list = el("div", { class: "options" });
+			const outOf = (w) => {
+				const out = w.time_out || report[shift.toLowerCase() + "_out"];
+				if (!out || !w.extra_hours) return out ? "out " + out : "";
+				const [h, m] = out.split(":").map(Number), late = (h * 60 + m + Math.round(w.extra_hours * 60)) % 1440;
+				return "out " + out + " → " + String(Math.floor(late / 60)).padStart(2, "0") + ":" + String(late % 60).padStart(2, "0");
+			};
+			const draw = () => {
+				list.innerHTML = "";
+				list.append(...people.map((w) => {
+					const small = el("small", { text: outOf(w) });
+					return el("div", { class: "person" }, [el("div", { class: "who" }, [document.createTextNode(w.employee_name), small]), hoursInput(w, () => (small.textContent = outOf(w)))]);
+				}));
+			};
+			const all = el("input", { type: "number", inputmode: "decimal", min: "0", max: String(report.max_extra_hours), step: "0.5", placeholder: "0", class: "hours", id: "hours-all", "aria-label": "Extra hours for everyone" });
+			const sheet = el("div", { class: "sheet", role: "dialog", "aria-label": "Extra hours" }, el("div", { class: "panel" }, [
+				el("div", { class: "head" }, [el("h2", { text: "Extra hours, " + shift.toLowerCase() + " shift" }), el("button", { type: "button", text: "Done", onclick: close })]),
+				el("div", { class: "hint", text: "Present people on the Labour Shift. The hours are added after the out time." }),
+				el("div", { class: "person" }, [el("div", { class: "who", text: "Same for everyone" }), all, el("button", { class: "act", type: "button", text: "Set", onclick: () => { for (const w of people) w.extra_hours = cleanHours(all.value); draw(); } })]),
+				list,
+			]));
+			sheet.addEventListener("click", (e) => { if (e.target === sheet) close(); });
+			document.body.append(sheet);
+			draw();
+		}
+
+		// ``people``: from the server (not on the roster), or those already on the report's other shift
+		function pickPeople(title, people) {
+			const option = (e) => ({
+				label: e.employee_name, value: e.employee, search: e.employee + " " + (e.designation || ""), person: e,
+				side: (e.rostered_at || []).length ? "on the roster of " + e.rostered_at.join(", ") : e.designation || e.employee,
+			});
 			openSheet({
-				title: "Add person, " + shift.toLowerCase() + " shift", multi: true, selected: new Set(),
-				options: others.map(option),
-				search: async (txt) => (await call("search_workers", { name: report.name, txt }, true)).filter((e) => !here.has(e.employee)).map(option),
+				title, multi: true, selected: new Set(), options: people.map(option),
 				onPick: (chosen, o) => {
 					if (chosen.has(o.value)) {
 						report.workers.push({
-							employee: o.value, employee_name: o.person.employee_name, designation: o.person.designation || "",
-							shift, status: "Present", moved_to: null, moved_from: null, time_in: "", time_out: "", on_roster: 0,
+							employee: o.value, employee_name: o.person.employee_name, designation: o.person.designation || "", overtime: o.person.overtime,
+							shift, status: "Present", moved_to: null, moved_from: null, time_in: "", time_out: "", on_roster: 0, extra_hours: 0, staff_role: "",
 						});
 					} else report.workers = report.workers.filter((w) => !(w.employee === o.value && w.shift === shift));
 					drawAttendance();
 				},
 			});
+		}
+
+		const fromOtherShift = () => {
+			const here = new Set(inShift().map((w) => w.employee));
+			return [...new Map(labour().filter((w) => !here.has(w.employee)).map((w) => [w.employee, w])).values()];
+		};
+
+		async function addExtraPeople() {
+			try {
+				const here = new Set(report.workers.map((w) => w.employee));
+				const people = await call("search_workers", { name: report.name }, true);
+				pickPeople("Extra employee, " + shift.toLowerCase() + " shift", people.filter((e) => !here.has(e.employee)));
+			} catch (e) { toast(e.message, true); }
 		}
 
 		function externalCard() {
@@ -403,8 +468,20 @@
 			return el("div", {}, [el("label", { for: key, text: label + " *" }), input]);
 		}
 
+		const extraTotal = () => nice(workedLate().reduce((sum, w) => sum + (Number(w.extra_hours) || 0), 0)).replace(/^0$/, "");
+
+		function staffZone() {
+			const people = shift === DAY ? staff() : [], missing = shift === DAY ? report.staff_not_found : [];
+			if (!people.length && !missing.length) return null;
+			return el("div", { class: "zone staff" }, [
+				el("h3", { text: "Engineer and foreman (" + people.filter((w) => w.status === "Present").length + ")" }),
+				...people.map(personCard),
+				missing.length ? el("div", { class: "hint", text: "Foreman on the roster but not found as an employee: " + missing.join(", ") }) : null,
+			]);
+		}
+
 		function drawAttendance() {
-			const night = report.workers.some((w) => w.shift === NIGHT);
+			const night = labour().some((w) => w.shift === NIGHT);
 			const external = shift === DAY ? externalCard() : null;
 			const list = (status) => {
 				const people = inShift(status);
@@ -427,9 +504,14 @@
 				may.attendance ? el("div", { class: "hint", text: "Drag a card, or tap its button. Tap a name to set a different time." }) : null,
 				list("Absent"),
 				list("Moved"),
-				may.attendance ? el("button", { class: "link", id: "add-person", type: "button", text: "+ Add person", onclick: addPeople }) : null,
+				may.attendance && fromOtherShift().length ? el("button", { class: "link", id: "add-person", type: "button", text: "+ Add from the " + (shift === DAY ? "night" : "day") + " shift", onclick: () => pickPeople("Also on the " + shift.toLowerCase() + " shift", fromOtherShift()) }) : null,
+				may.attendance ? (report.can_add_people
+					? el("button", { class: "add", id: "add-extra", type: "button", text: "+ Add extra employee (not on the roster)", onclick: addExtraPeople })
+					: el("div", { class: "hint", text: "Somebody is not on the roster? HR or the project manager can add them." })) : null,
+				staffZone(),
+				may.attendance && workedLate().length ? el("button", { class: "add", id: "extra-hours", type: "button", text: "+ Extra hours" + (extraTotal() ? " (" + extraTotal() + " h entered)" : ""), onclick: extraHours }) : null,
 				el("div", { class: "grid" }, [siteTime(lower + "_in", "Site in"), siteTime(lower + "_out", "Site out")]),
-				!report.workers.length ? boundNumber("labour_worked", "Labour worked *") : null,
+				!labour().length ? boundNumber("labour_worked", "Labour worked *") : null,
 			].filter(Boolean));
 			drawWork();
 			drawSummary();
@@ -484,14 +566,34 @@
 		}
 		const stockOf = (code) => (report.warehouse_items || []).find((i) => i.item_code === code);
 
+		const outsideWorkers = () => Number(report.subcontractor_workers) || 0;
+		const subcontractorsOn = (line) => Math.min(line.subcontractors ?? outsideWorkers(), outsideWorkers()); // null = all
+		function subcontractorRow(line, locked) {
+			const total = outsideWorkers();
+			if (!total) return null;
+			const count = subcontractorsOn(line);
+			const step = (by) => () => {
+				const now = Math.min(Math.max(count + by, 0), total);
+				line.subcontractors = now === total ? null : now;
+				drawWork();
+			};
+			return el("div", { class: "person external subs" }, [
+				el("div", { class: "who" }, [document.createTextNode("Subcontractor labour"), report.external_names ? el("small", { text: report.external_names }) : null]),
+				locked ? null : el("button", { class: "act round", type: "button", text: "−", "aria-label": "One less subcontractor worker on " + line.label, onclick: step(-1) }),
+				el("strong", { text: count + " of " + total }),
+				locked ? null : el("button", { class: "act round", type: "button", text: "+", "aria-label": "One more subcontractor worker on " + line.label, onclick: step(1) }),
+			]);
+		}
+
 		function readLines() {
 			const editingDraft = report.can_edit;
 			lines = report.work_items.map((w) => {
 				const mine = (row) => row.boq_item && lineKey(row) === lineKey(w);
 				const line = {
 					boq_item: w.boq_item, label: w.label, unit: w.unit, site: w.project_site, activity: w.activity, qty: w.qty || "",
-					dpr: w.dpr, dpr_existing: w.dpr_existing, dpr_note: w.dpr_note, approved: w.approved,
+					dpr: w.dpr, dpr_existing: w.dpr_existing, dpr_note: w.dpr_note, approved: w.approved, said: w.said, suggested: w.suggested, people_said: w.people_said,
 					workers: w.workers.length && w.workers.length < present().length ? new Set(w.workers) : null,
+					subcontractors: w.subcontractors < outsideWorkers() ? w.subcontractors : null,
 					materials: report.materials.filter((m) => m.source !== "Issued in ERP" && mine(m)).map((m) => ({ ...m })),
 					photos: el("div", { class: "photos" }, report.photos.filter(mine).map((p) => photoTile(p))),
 				};
@@ -508,7 +610,7 @@
 
 		function newLine(item, site, extra = false) {
 			const line = {
-				boq_item: item.boq_item, label: item.label, unit: item.unit, qty: "", workers: null, materials: [],
+				boq_item: item.boq_item, label: item.label, unit: item.unit, qty: "", workers: null, subcontractors: null, materials: [],
 				photos: el("div", { class: "photos" }), extra,
 			};
 			if (!placeOn(line, site || (report.sites.length === 1 ? report.sites[0].name : null))) return;
@@ -531,7 +633,7 @@
 			const here = present().map((w) => w.employee);
 			await send("add_dpr", "Sent for approval ✅", {
 				work_items: added.map((l) => ({
-					...place(l), qty: l.qty, workers: here.filter((e) => !l.workers || l.workers.has(e)), materials: l.materials,
+					...place(l), qty: l.qty, subcontractors: subcontractorsOn(l), workers: here.filter((e) => !l.workers || l.workers.has(e)), materials: l.materials,
 					photos: tiles(l.photos),
 				})),
 			}, 2);
@@ -551,6 +653,24 @@
 			const same = $("#same-as-last");
 			if (same) same.hidden = lines.length > 0;
 			drawBar();
+		}
+
+		// Another BOQ service on the same line: site, quantity, labour, material and photos stay
+		function switchItem(line) {
+			openSheet({
+				title: "Change BOQ service", options: boqOptions(), selected: line.boq_item,
+				onPick: (o) => {
+					if (o.value === line.boq_item) return;
+					const old = { boq_item: line.boq_item, label: line.label, unit: line.unit };
+					Object.assign(line, { boq_item: o.item.boq_item, label: o.item.label, unit: o.item.unit });
+					if (!placeOn(line, line.site)) return Object.assign(line, old);
+					line.dpr_note = "";
+					line.suggested = 0;
+					drawWork();
+					drawSummary();
+					if ((old.unit || "") !== (line.unit || "")) toast("The unit is now " + (line.unit || "not set") + ". Please check the quantity.", true);
+				},
+			});
 		}
 
 		const progressOf = (boqItem) => report.boq_progress[boqItem] || { total: 0, done: 0, balance: 0 };
@@ -589,7 +709,9 @@
 				el("div", { class: "top" }, [
 					el("div", { class: "name" }, [
 						document.createTextNode(line.label),
+						locked ? null : el("button", { class: "change", type: "button", text: "Change", "aria-label": "Change BOQ service " + line.label, onclick: () => switchItem(line) }),
 						item.bill && report.boq_items.some((i) => i !== item && i.label === item.label) ? el("div", { class: "muted", text: item.bill }) : null,
+						siteWords(line),
 					]),
 					locked ? null : el("button", { class: "x", type: "button", title: "Remove", "aria-label": "Remove " + line.label, text: "×", onclick: () => {
 						if ((line.qty || line.photos.children.length) && !confirm("Remove this BOQ service from the report?")) return;
@@ -610,7 +732,7 @@
 				everyone.length ? el("div", {}, [
 					el("label", { text: "Labour" }),
 					el("button", { class: "pick", type: "button", disabled: locked,
-						text: team.length === everyone.length ? "All " + everyone.length + " present workers" : team.length + " of " + everyone.length + " present workers",
+						text: line.people_said > team.length || (line.people_said && !line.workers) ? line.people_said + " people, as the site wrote" : team.length === everyone.length ? "All " + everyone.length + " present workers" : team.length + " of " + everyone.length + " present workers",
 						onclick: () => openSheet({
 							title: "Labour on this work", multi: true,
 							options: everyone.map((w) => ({ label: w.employee_name, side: w.employee, value: w.employee })),
@@ -618,10 +740,12 @@
 							onPick: (chosen) => {
 								if (!chosen.size) toast("Keep at least one worker", true);
 								line.workers = chosen.size && chosen.size < everyone.length ? new Set(chosen) : null;
+								line.people_said = 0;
 								drawWork();
 							},
 						}) }),
 				]) : null,
+				subcontractorRow(line, locked),
 				el("label", { text: "Material used" }),
 				...line.materials.map((m) => materialRow(m, () => { line.materials = line.materials.filter((x) => x !== m); drawWork(); }, locked)),
 				line.materials.length ? null : el("div", { class: "hint", text: "No material selected" }),
@@ -662,20 +786,33 @@
 			};
 			openSheet({
 				title: "Select material",
-				options: (report.warehouse_items || []).map((i) => ({ label: i.item_name, side: i.available_qty + " " + i.uom, value: i.item_code, search: i.item_code, uom: i.uom })),
+				options: (report.warehouse_items || []).map((i) => ({ label: i.item_name, side: i.available_qty == null ? i.uom : i.available_qty + " " + i.uom, value: i.item_code, search: i.item_code, uom: i.uom })),
 				search: async (txt) => (await call("search_items", { txt }, true)).map((i) => ({ label: i.item_name, side: "not in site stock", value: i.item_code, uom: i.stock_uom })),
 				onPick: (o) => add({ item_code: o.value, item_name: o.label, uom: o.uom }),
 				extra: (txt) => ({ label: "Not in the list: use “" + txt + "”", pick: () => add({ item_code: null, item_name: txt, uom: "" }) }),
 			});
 		}
 
+		// The site's own words, and that the bot chose the BOQ item or material by itself
+		const siteWords = (row) => (row.said ? el("div", { class: row.suggested ? "note" : "muted", text: "Site wrote: " + row.said + (row.suggested ? ". Matched by the bot, please check." : "") }) : null);
+
+		// What the site counted beside what the ERP has after this report; only the office gets the ERP figure
+		function countedStock(m) {
+			if (!m.stock_counted) return null;
+			const counted = "Counted on site: " + nice(m.physical_stock) + " " + (m.uom || "");
+			if (m.system_stock == null) return el("div", { class: "muted", text: counted });
+			const difference = m.physical_stock - m.system_stock;
+			const same = Math.abs(difference) <= Math.max(0.01, Math.abs(m.system_stock) * 0.01);
+			return el("div", { class: same ? "muted" : "note", text: counted + ". ERP after this report: " + nice(m.system_stock) + (same ? "" : ". Difference " + (difference > 0 ? "+" : "") + nice(difference)) });
+		}
+
 		function materialRow(m, remove, locked = !may.dpr) {
 			const stock = stockOf(m.item_code);
 			const qty = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: m.uom || "Qty", value: m.qty || "", disabled: locked, "aria-label": "Quantity of " + m.item_name });
 			qty.addEventListener("input", () => (m.qty = qty.value));
-			const notes = [stock ? "Stock " + stock.available_qty + " " + (m.uom || "") : m.item_code ? "Not in site stock" : null, m.last_qty ? "last time " + m.last_qty : null];
+			const notes = [stock ? (stock.available_qty == null ? null : "Stock " + stock.available_qty + " " + (m.uom || "")) : m.item_code ? "Not in site stock" : null, m.last_qty ? "last time " + m.last_qty : null];
 			return el("div", { class: "mat" }, [
-				el("div", {}, [el("div", { text: m.item_name || m.item_code }), el("div", { class: "avail", text: notes.filter(Boolean).join(" · ") })]),
+				el("div", {}, [el("div", { text: m.item_name || m.item_code }), el("div", { class: "avail", text: notes.filter(Boolean).join(" · ") }), siteWords(m), countedStock(m)]),
 				qty,
 				!locked ? el("button", { class: "x", type: "button", title: "Remove", "aria-label": "Remove " + m.item_name, text: "×", onclick: remove }) : null,
 			]);
@@ -744,11 +881,11 @@
 			const value = (keys) => { for (const key of keys) if ($("#" + key)) data[key] = $("#" + key).value; };
 			if (may.attendance) {
 				value(["staff_on_site"]);
-				if (!report.workers.length) data.labour_worked = report.labour_worked;
+				if (!labour().length) data.labour_worked = report.labour_worked;
 				data.subcontractor_workers = report.subcontractor_workers;
 				for (const key of ["day_in", "day_out", "night_in", "night_out"]) data[key] = time(report[key]);
 				data.workers = report.workers.map((w) => ({
-					employee: w.employee, shift: w.shift, status: w.status, moved_to: w.moved_to, time_in: time(w.time_in), time_out: time(w.time_out),
+					employee: w.employee, shift: w.shift, status: w.status, moved_to: w.moved_to, time_in: time(w.time_in), time_out: time(w.time_out), extra_hours: w.extra_hours || 0,
 				}));
 			}
 			if (may.dpr) {
@@ -757,7 +894,7 @@
 				const own = lines.filter((l) => !l.extra);
 				if (report.boq_items.length) {
 					data.known_lines = report.work_items.map(lineKey);
-					data.work_items = own.map((l) => ({ ...place(l), qty: l.qty, dpr: l.dpr, workers: here.filter((e) => !l.workers || l.workers.has(e)) }));
+					data.work_items = own.map((l) => ({ ...place(l), qty: l.qty, dpr: l.dpr, said: l.said, suggested: l.suggested, people_said: l.people_said, subcontractors: subcontractorsOn(l), workers: here.filter((e) => !l.workers || l.workers.has(e)) }));
 				}
 				data.materials = [...own.flatMap((l) => l.materials.map((m) => ({ ...m, ...place(l) }))), ...otherMaterials];
 				data.photos = [...own.flatMap((l) => tiles(l.photos, place(l))), ...tiles($("#photos"))];
@@ -777,7 +914,7 @@
 		const summaryBox = el("div", { id: "summary" });
 		function drawSummary() {
 			const who = (part, fallback) => (report.approvers[part].join(", ") || fallback);
-			const count = (status) => report.workers.filter((w) => w.status === status).length;
+			const count = (status) => labour().filter((w) => w.status === status).length;
 			const outside = Number(report.subcontractor_workers) || 0;
 			const box = (title, text, status, by) => el("div", { class: "sum" }, [
 				el("div", { class: "muted" }, [el("span", { text: title }), status ? el("span", { class: "chip " + status, text: status === "Approved" ? "Approved" + (by ? " by " + by : "") : "Waiting for approval" }) : null]),
@@ -793,8 +930,8 @@
 			const work = lines.map((l) => l.label + (l.site ? " (" + ((report.sites.find((s) => s.name === l.site) || {}).label || "") + ")" : "") + ": " + (l.qty || "no quantity") + " " + (l.unit || "") + (l.extra ? " (new, not sent yet)" : ""));
 			summaryBox.innerHTML = "";
 			summaryBox.append(
-				box("Attendance, goes to " + who("attendance", "HR"), (count("Present") + outside) + " present, " + count("Absent") + " absent, " + count("Moved") + " moved", report.attendance_status, report.attendance_by),
-				box("Hours and overtime", "Entered by HR, as now"),
+				box("Attendance, goes to " + who("attendance", "HR"), (count("Present") + outside) + " present, " + count("Absent") + " absent, " + count("Moved") + " moved" + (staff().length ? ", " + staff().filter((w) => w.status === "Present").length + " engineer/foreman" : ""), report.attendance_status, report.attendance_by),
+				box("Extra hours", [...report.workers.filter((w) => w.extra_hours && w.status === "Present").map((w) => w.employee_name + ": " + w.extra_hours + " h")].concat(report.workers.some((w) => w.extra_hours) ? [] : ["None"])),
 				box("Work done, goes to " + who("dpr", "the project coordinator"), work.length ? work : [report.boq_items.length ? "No BOQ item yet" : "Written report"], report.dpr_status, report.dpr_by),
 				box("Materials", Object.values(used).length ? Object.values(used).map((m) => nice(m.qty) + " " + m.uom + " " + m.name) : "None"),
 			);
@@ -821,7 +958,7 @@
 			const questions = report.checks.filter((c) => c.question);
 			if (questions.length) {
 				app.append(el("div", { class: "card flags", id: "questions" }, [
-					el("h2", { text: "Questions from the DPR Assistant" }),
+					el("h2", { text: "Questions from Aamaliya" }),
 					...questions.map((c, i) => {
 						const answer = el("textarea", { rows: 2, placeholder: "Your answer" });
 						answer.value = c.answer || "";
@@ -945,7 +1082,7 @@
 					? el("div", { class: "note ok", text: "Employee check-ins exist for " + report.checkin_people + " people. Saving a correction updates them." })
 					: el("label", { class: "tick" }, [
 						el("input", { type: "checkbox", id: "create-checkins" }),
-						el("span", {}, [document.createTextNode("Create employee check-ins"), el("div", { class: "hint", text: "One IN and one OUT for each present person, with the times above. Payroll uses them." })]),
+						el("span", {}, [document.createTextNode("Create employee check-ins"), el("div", { class: "hint", text: "One IN and one OUT for each present person, the engineer and foreman too, with the times above and their extra hours. Payroll uses them." })]),
 					]),
 				result && result.skipped.length ? el("div", { class: "note" }, [
 					el("strong", { text: "No check-in was created for:" }),
@@ -990,7 +1127,11 @@
 
 		async function approve(part) {
 			if (extras().length) return toast("First send or remove the new DPR", true);
-			if (part === "dpr" && !confirm("Approve the DPR? The material is deducted from the site stock.")) return;
+			const matched = part === "dpr" ? [...lines, ...lines.flatMap((l) => l.materials), ...otherMaterials].filter((row) => row.suggested) : [];
+			if (matched.length && !confirm("The bot matched these by itself. Are they correct?\n\n" + matched.map((row) => "• " + row.said + " → " + (row.label || row.item_name)).join("\n"))) return;
+			const noItem = part === "dpr" ? [...lines.flatMap((l) => l.materials), ...otherMaterials].filter((row) => !row.item_code && row.item_name) : [];
+			const notDeducted = noItem.length ? "\n\nNOT deducted, no ERP item is selected:\n" + noItem.map((row) => "• " + row.item_name + " " + (row.qty || "")).join("\n") : "";
+			if (part === "dpr" && !confirm("Approve the DPR? The material is deducted from the site stock." + notDeducted)) return;
 			// Only this part: the other one has its own approval
 			const only = may[part === "dpr" ? "attendance" : "dpr"];
 			may[part === "dpr" ? "attendance" : "dpr"] = false;
@@ -998,7 +1139,7 @@
 			may[part === "dpr" ? "attendance" : "dpr"] = only;
 			delete data.answers;
 			const tick = $("#create-checkins");
-			const extra = part === "attendance" ? { create_checkins: tick && tick.checked ? 1 : 0 } : null;
+			const extra = part === "attendance" ? { create_checkins: tick && tick.checked ? 1 : 0 } : { matches_checked: matched.length ? 1 : 0 };
 			await send("approve_" + part, () => "Approved ✅" + (report.checkin_result ? ", " + checkinText(report.checkin_result) : ""), data, null, extra);
 			if (part === "dpr" && report.dpr_status !== "Approved") toast("Some lines could not be approved. See the note on each.", true);
 		}

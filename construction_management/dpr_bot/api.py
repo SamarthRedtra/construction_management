@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from html import escape
 
 import frappe
 from frappe import _
@@ -19,7 +20,7 @@ from construction_management.dpr_bot import approvals, checkins, engine, form_da
 
 REPORT = engine.REPORT
 MANAGER_ROLES = {"System Manager", "Projects Manager", "CEO"}
-EDIT_DAYS = 3  # site users may fill / correct a report up to this many days after its date
+EDIT_DAYS = 7  # site users may fill / correct a report up to this many days after its date
 IMAGE_TYPES = {"jpg", "jpeg", "png", "webp", "heic", "heif", "gif"}
 FILE_TYPES = IMAGE_TYPES | {"pdf"}
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
@@ -53,6 +54,8 @@ def can_access(report, user: str | None = None) -> bool:
 	if user == "Administrator" or _is_manager(user):
 		return True
 	if user in (report.engineer_users or "").splitlines():
+		return True
+	if {"HR User", "HR Manager"}.intersection(frappe.get_roles(user)):  # they add people to the attendance
 		return True
 	if any(approvals.can_approve(part, user) for part in approvals.STATUS):
 		return True
@@ -96,7 +99,36 @@ def can_add_dpr(report) -> bool:
 	)
 
 
+def sees_stock(user: str | None = None) -> bool:
+	"""Site engineers count their stock and tell it; what the ERP has is only for the office and the approvers."""
+	user = user or frappe.session.user
+	if approvals.can_approve(approvals.WORK, user):
+		return True
+	employees = frappe.get_all("Employee", filters={"user_id": user}, pluck="name")
+	site_engineer = "Site Engineer" in frappe.get_roles(user) or frappe.db.exists(
+		"Project Team Member",
+		{"parenttype": "Project", "employee": ["in", employees or [""]], "role": ["in", list(engine.ENGINEER_ROLES)]},
+	)
+	return not site_engineer
+
+
+def _without_stock(values: dict) -> dict:
+	for row in values["warehouse_items"]:
+		row["available_qty"] = None
+	for row in values["materials"]:
+		row["system_stock"] = None
+	for row in values["work_items"]:
+		if "stock" in (row.get("dpr_note") or "").lower():
+			row["dpr_note"] = _("The office checks the material of this line.")
+	return values
+
+
 def _payload(report) -> dict:
+	values = _all_values(report)
+	return values if sees_stock() else _without_stock(values)
+
+
+def _all_values(report) -> dict:
 	settings = engine.get_settings()
 	files = {
 		f.file_url: f.name
@@ -131,6 +163,11 @@ def _payload(report) -> dict:
 				"boq_item": m.get("boq_item"),
 				"project_site": m.get("project_site"),
 				"activity": form_data.activity(m),
+				"said": m.get("said") or "",
+				"suggested": cint(m.get("suggested")),
+				"stock_counted": cint(m.get("stock_counted")),
+				"physical_stock": flt(m.get("physical_stock")),
+				"system_stock": flt(m.get("system_stock")),
 			}
 			for m in report.materials
 		],
@@ -214,7 +251,8 @@ def _apply(report, data: dict, draft: bool = False) -> None:
 			material = _clean_material(line)
 			if material:
 				rows.append({**material, **work_line(line)})
-		report.set("materials", [{k: r.get(k) for k in ("item_code", "item_name", "qty", "uom", "source", "stock_entry", *LINE_FIELDS)} for r in rows])
+		report.set("materials", [{k: r.get(k) for k in ("item_code", "item_name", "qty", "uom", "source", "stock_entry", "said", "suggested", "stock_counted", "physical_stock", *LINE_FIELDS)} for r in rows])
+		form_data.set_system_stock(report)
 
 	if "overheads" in data:
 		rows = []
@@ -247,7 +285,12 @@ def _clean_material(line: dict) -> dict | None:
 	uom = line.get("uom") or None
 	if uom and not frappe.db.exists("UOM", uom):
 		uom = None
-	return {"item_code": item_code, "item_name": name, "qty": flt(line.get("qty")), "uom": uom, "source": "Reported by site"}
+	return {"item_code": item_code, "item_name": name, "qty": flt(line.get("qty")), "uom": uom, "source": "Reported by site", **_match(line, item_code), "stock_counted": int(bool(item_code and cint(line.get("stock_counted")))), "physical_stock": max(flt(line.get("physical_stock")), 0)}
+
+
+def _match(line: dict, matched) -> dict:
+	"""What the site wrote, and whether the bot chose the BOQ item or material itself (report by chat)."""
+	return {"said": (line.get("said") or "").strip()[:200], "suggested": int(bool(matched and cint(line.get("suggested"))))}
 
 
 def _clean_photos(report, photos: list) -> list[dict]:
@@ -326,9 +369,17 @@ def save_site_report(name: str, data) -> dict:
 @frappe.whitelist(methods=["POST"])
 def submit_site_report(name: str, data=None) -> dict:
 	"""Send for approval: lock the report for the engineer and make the draft DPRs."""
-	report = _get(name)
-	if report.status == "Submitted":
+	if _get(name).status == "Submitted":
 		return save_site_report(name, data)
+	return _submit(name, data)
+
+
+def send_from_chat(name: str, data: dict) -> dict:
+	"""The same for a report taken by chat, where a day without a quantity has its reason in the remarks."""
+	return _submit(name, data, quantity_needed=False)
+
+
+def _submit(name: str, data, quantity_needed: bool = True) -> dict:
 	report = _get(name, for_edit=True)
 	data = _data(data)
 	if data:
@@ -337,7 +388,7 @@ def submit_site_report(name: str, data=None) -> dict:
 	if report.labour_worked is None or report.labour_worked == "":
 		missing.append(_("Labour worked"))
 	if project_boq_work(report)["boq_items"]:
-		if not report.get("work_items"):
+		if quantity_needed and not report.get("work_items"):
 			missing.append(_("Today's quantity for a BOQ item"))
 	elif not (report.work_done or "").strip():
 		missing.append(_("Work done today"))
@@ -388,7 +439,7 @@ def add_dpr(name: str, data) -> dict:
 			_("A DPR can be added up to {0} days after its date. Ask the project manager.").format(EDIT_DAYS),
 			frappe.PermissionError,
 		)
-	present = [w.employee for w in report.workers if w.status == "Present"]
+	present = [w.employee for w in form_data.labourers(report)]
 	others = Counter((d.boq_item, d.project_site or None) for d in approvals.other_dprs(report))
 	lines = []
 	for line in _data(data).get("work_items") or []:
@@ -488,9 +539,20 @@ def approve_site_attendance(name: str, create_checkins=0) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def approve_dpr(name: str, data=None) -> dict:
-	"""Submit the DPRs. A line the ERP refuses keeps its draft and the reason; the others go through."""
+def approve_dpr(name: str, data=None, matches_checked=0) -> dict:
+	"""Submit the DPRs. A line the ERP refuses keeps its draft and the reason; the others go through.
+
+	``matches_checked``: the approver has looked at the BOQ items and materials the bot chose by itself.
+	"""
 	report = _for_approval(name, approvals.WORK, data)
+	suggested = approvals.suggestions(report)
+	if suggested and not cint(matches_checked):
+		frappe.throw(
+			_("Please check what the bot matched by itself: {0}").format("; ".join(escape(s) for s in suggested))
+		)
+	for row in [*report.work_items, *report.materials]:
+		if cint(row.get("suggested")):
+			row.db_set("suggested", 0, update_modified=False)
 	missing = form_data.incomplete_lines(report)
 	if missing:
 		frappe.throw(_("Please fill: {0}").format(", ".join(missing)))
@@ -611,9 +673,13 @@ def project_boq_work(report) -> dict:
 				"project_site": row.get("project_site"),
 				"activity": form_data.activity(row),
 				"workers": (row.get("workers") or "").splitlines(),
+				"people_said": cint(row.get("people_said")),
+				"subcontractors": cint(row.get("subcontractors")),
 				"dpr": row.get("dpr"),
 				"dpr_existing": cint(row.get("dpr_existing")),
 				"dpr_note": row.get("dpr_note") or "",
+				"said": row.get("said") or "",
+				"suggested": cint(row.get("suggested")),
 				"approved": bool(row.get("dpr") and frappe.db.get_value(approvals.DPR, row.dpr, "docstatus") == 1),
 			}
 			for row in (report.get("work_items") or [])
@@ -659,7 +725,8 @@ def _clean_lines(report, lines: list, draft: bool = False) -> list[dict]:
 		)
 	}
 	sites = form_data.site_names(report.project) if any(line.get("project_site") for line in lines) else {}
-	present = {w.employee for w in report.get("workers") or [] if w.status == "Present"}
+	present = {w.employee for w in form_data.labourers(report)}
+	outside = cint(report.get("subcontractor_workers"))
 	old = {row.dpr: row for row in report.get("work_items") or [] if row.get("dpr")}
 	saved, seen, per_day = [], set(), Counter()
 	for line in lines:
@@ -691,9 +758,14 @@ def _clean_lines(report, lines: list, draft: bool = False) -> list[dict]:
 				"activity": number,
 				"workers": "\n".join(workers),
 				"worker_count": len(workers),
+				# The site's own number, when it did not name the people
+				"people_said": max(cint(line.get("people_said")), 0),
+				# Everybody unless the line says how many
+				"subcontractors": outside if line.get("subcontractors") is None else min(max(cint(line.get("subcontractors")), 0), outside),
 				"dpr": draft_row.dpr if draft_row else None,
 				"dpr_existing": draft_row.dpr_existing if draft_row else 0,
 				"dpr_note": draft_row.dpr_note if draft_row else None,
+				**_match(line, boq_item),
 			}
 		)
 	return saved
@@ -746,19 +818,16 @@ def search_items(txt: str = "") -> list[dict]:
 
 @frappe.whitelist()
 def search_workers(name: str, txt: str = "") -> list[dict]:
-	"""Active employees of the report's company, to add someone who is not on the roster."""
+	"""Employees who are not on the roster, for those who may add them. Without ``txt``: all of them."""
 	report = _get(name, for_edit=True)
-	txt = (txt or "").strip()
-	if len(txt) < 2:
-		return []
-	return frappe.get_all(
-		"Employee",
-		filters={"status": "Active", "company": report.company},
-		or_filters={"name": ["like", f"%{txt}%"], "employee_name": ["like", f"%{txt}%"]},
-		fields=["name as employee", "employee_name", "designation"],
-		order_by="employee_name asc",
-		limit_page_length=20,
-	)
+	if not form_data.can_add_people():
+		frappe.throw(
+			_("Only HR or the project manager can add somebody who is not on the roster."), frappe.PermissionError
+		)
+	words = (txt or "").lower().split()
+	return [
+		p for p in form_data.extra_people(report) if all(w in f"{p['employee']} {p['employee_name']}".lower() for w in words)
+	]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -768,6 +837,14 @@ def add_site(name: str, site_name: str) -> dict:
 		create_quick_project_site,
 	)
 
+	from construction_management.dpr_bot.conversation import plain_place
+
 	report = _get(name, for_edit=True)
-	site = create_quick_project_site(report.project, (site_name or "").strip()[:140])
-	return {"name": site["name"], "label": site["site_name"]}
+	site_name = " ".join((site_name or "").split())[:140]
+	if not plain_place(site_name):
+		frappe.throw(_("Please write the villa number or the area name of the new site."))
+	for site, label in form_data.site_names(report.project).items():  # "V-71" and "Villa no. 71" are one place
+		if plain_place(label) == plain_place(site_name):
+			return {"name": site, "label": label, "created": False}
+	site = create_quick_project_site(report.project, site_name)
+	return {"name": site["name"], "label": site["site_name"], "created": True}

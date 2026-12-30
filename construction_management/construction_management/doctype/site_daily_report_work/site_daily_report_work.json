@@ -11,10 +11,14 @@
   "qty",
   "unit",
   "worker_count",
+  "people_said",
+  "subcontractors",
   "workers",
   "dpr",
   "dpr_existing",
-  "dpr_note"
+  "dpr_note",
+  "said",
+  "suggested"
  ],
  "fields": [
   {
@@ -67,6 +71,18 @@
    "read_only": 1
   },
   {
+   "fieldname": "people_said",
+   "fieldtype": "Int",
+   "label": "People Reported",
+   "read_only": 1,
+   "description": "How many people the site said worked on this, without names"
+  },
+  {
+   "fieldname": "subcontractors",
+   "fieldtype": "Int",
+   "label": "Subcontractor Workers"
+  },
+  {
    "fieldname": "workers",
    "fieldtype": "Small Text",
    "label": "Worker IDs",
@@ -92,10 +108,24 @@
    "fieldtype": "Small Text",
    "label": "DPR Note",
    "read_only": 1
+  },
+  {
+   "fieldname": "said",
+   "fieldtype": "Data",
+   "label": "Written by the Site",
+   "read_only": 1,
+   "length": 200
+  },
+  {
+   "fieldname": "suggested",
+   "fieldtype": "Check",
+   "label": "Suggested by the Bot",
+   "read_only": 1,
+   "description": "The bot matched this by itself. The DPR approver has to check it."
   }
  ],
  "links": [],
- "modified": "2026-12-29 20:00:00.000000",
+ "modified": "2026-12-30 21:00:00.000000",
  "module": "Construction Management",
  "name": "Site Daily Report Work",
  "owner": "Administrator",

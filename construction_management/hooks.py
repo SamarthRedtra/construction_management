@@ -28,6 +28,7 @@ website_route_rules = [
 	# Mobile site daily report form used by the DPR Assistant (www/site_report)
 	{"from_route": "/site-report", "to_route": "site_report"},
 	{"from_route": "/site-attendance", "to_route": "site_attendance"},
+	{"from_route": "/dpr-chat", "to_route": "dpr_chat"},
 	{"from_route": "/site-report/<name>", "to_route": "site_report"},
 ]
 
@@ -215,10 +216,18 @@ raven_default_bots = ["construction_management.ai_employees.registry.raven_defau
 
 doc_events = {
 	# AI employees: a reply to a bot's questions is saved, judged and followed up
+	"Raven User": {
+		"before_validate": "construction_management.dpr_bot.employee.shown_name",
+	},
 	"Raven Message": {
 		"after_insert": [
 			"construction_management.ai_employees.questions.on_raven_message",
 			"construction_management.dpr_bot.chat.on_raven_message",
+			"construction_management.dpr_bot.conversation.on_raven_message",
+		],
+		"on_update": [
+			"construction_management.dpr_bot.voice.on_raven_message",
+			"construction_management.dpr_bot.chat.on_raven_photo",
 		],
 	},
 	"Sales Invoice": {

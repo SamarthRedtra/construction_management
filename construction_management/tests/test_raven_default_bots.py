@@ -36,3 +36,12 @@ class TestRavenDefaultBots(IntegrationTestCase):
 
 		with patch.object(frappe, "get_hooks", return_value=["no.such.method"]), patch.object(frappe, "log_error"):
 			self.assertEqual(get_default_bots(), set())
+
+	def test_people_see_the_new_name_and_the_old_one_still_works(self):
+		from construction_management.dpr_bot import engine
+
+		bot = frappe.get_doc("Raven Bot", engine.BOT_NAME)
+		bot.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Raven User", bot.raven_user, "full_name"), engine.BOT_TITLE)
+		for name in ("dpr_assistant", "DPR Assistant", "Aamaliya", "aamaliya (operations bot)"):
+			self.assertEqual(registry.get_employee(name).key, "dpr_assistant")

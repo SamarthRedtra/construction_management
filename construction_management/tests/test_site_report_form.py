@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import UnitTestCase
 
-from construction_management.dpr_bot import api, checks, form_data
+from construction_management.dpr_bot import api, checkins, checks, form_data
 
 
 def _report(**values):
@@ -64,10 +64,48 @@ class TestSiteReportForm(UnitTestCase):
 			report,
 			[{"employee": "E1"}, {"employee": "E1", "shift": "Night"}, {"employee": "E2", "status": "Absent"}, {"employee": "X"}],
 			_roster("E1", "E2", external=3),
-			{**_details("E1", "E2"), **_details("X", company="OTHER")},
+			_details("E1", "E2"),
 		)
 		self.assertEqual([(w.employee, w.shift) for w in report.workers], [("E1", "Day"), ("E1", "Night"), ("E2", "Day")])
 		self.assertEqual((report.labour_worked, report.roster_workers), (1, 5))
+
+	def _roster_with_staff(self):
+		return frappe._dict({**_roster("E1"), "staff": {"E9": "Engineer"}, "staff_not_found": []})
+
+	def test_the_engineer_is_listed_but_is_not_labour(self):
+		roster = self._roster_with_staff()
+		rows = self._workers(_report(), roster)
+		self.assertEqual([(r["employee"], r["staff_role"]) for r in rows], [("E1", ""), ("E9", "Engineer")])
+		report = _report(day_in="07:00:00")
+		self._apply(report, [{"employee": "E1"}, {"employee": "E9", "staff_role": ""}], roster, _details("E1", "E9"))
+		self.assertEqual((len(report.workers), report.labour_worked, form_data.counts(report)["Present"]), (2, 1, 1))
+		self.assertEqual(len(form_data.missing_times(report)), 1)
+
+	def test_only_hr_and_project_managers_add_people(self):
+		add = lambda: self._apply(_report(), [{"employee": "E1"}, {"employee": "X"}], _roster("E1"), _details("E1", "X", company="OTHER"))  # noqa: E731
+		with patch.object(form_data, "can_add_people", return_value=False), self.assertRaises(frappe.PermissionError):
+			add()
+		report = _report()
+		self._apply(report, [{"employee": "E1"}, {"employee": "X"}], _roster("E1"), _details("E1", "X", company="OTHER"))
+		self.assertEqual([(w.employee, w.on_roster) for w in report.workers], [("E1", 1), ("X", 0)])
+
+	def test_extra_hours_are_for_the_labour_shift(self):
+		rows = [{"employee": "E1", "extra_hours": 2.5}, {"employee": "E2", "status": "Absent", "extra_hours": 3}]
+		report = _report(day_in="06:00:00", day_out="17:00:00")
+		with patch.object(form_data, "labour_shift", return_value={"E1", "E2"}):
+			self._apply(report, rows, _roster("E1", "E2"), _details("E1", "E2"))
+			with self.assertRaises(frappe.ValidationError):
+				self._apply(report, [{"employee": "E1", "extra_hours": 13}], _roster("E1"), _details("E1"))
+		self.assertEqual([w.extra_hours for w in report.workers], [2.5, 0])
+		self.assertEqual(str(checkins.shift_times(report, report.workers[0])[1]), "2026-12-28 19:30:00")
+		with patch.object(form_data, "labour_shift", return_value=set()), self.assertRaises(frappe.ValidationError):
+			self._apply(report, rows, _roster("E1", "E2"), _details("E1", "E2"))
+
+	def test_subcontractor_workers_of_a_line(self):
+		report = _report(subcontractor_workers=4)
+		line = {"boq_item": "B1", "qty": 5, "project_site": "S1"}
+		self._apply_lines(report, [line, {**line, "activity": 2, "subcontractors": 1}, {**line, "activity": 3, "subcontractors": 9}])
+		self.assertEqual([w.subcontractors for w in report.work_items], [4, 1, 4])
 
 	def test_moved_needs_another_site(self):
 		for moved_to in (None, "1001"):

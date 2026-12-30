@@ -113,13 +113,13 @@
 		const canPick = (s) => s.sent && (!s.approved || s.to_create > 0);
 
 		function person(w) {
-			const about = [w.employee, w.designation, w.shift === "Night" && "Night shift", w.also_at.length && "also present at " + w.also_at.join(", ")];
+			const about = [w.employee, w.staff_role, w.designation, w.shift === "Night" && "Night shift", w.also_at.length && "also present at " + w.also_at.join(", ")];
 			const note = { done: "✓ Check-in created", skip: "No check-in: " + w.checkin_note }[w.checkin];
 			return el("div", { class: "person" }, [
 				el("div", {}, [el("div", { text: w.employee_name }), el("div", { class: "muted", text: about.filter(Boolean).join(" · ") })]),
 				el("div", { class: "right" }, [
 					el("div", { class: w.status, text: w.status === "Moved" ? "Moved to " + w.moved_to : w.status }),
-					el("div", { class: "muted", text: w.time }),
+					el("div", { class: "muted", text: w.time + (w.extra_hours ? " (+" + w.extra_hours + " h extra)" : "") }),
 				]),
 				note ? el("div", { class: "wide " + w.checkin, text: note }) : null,
 			]);

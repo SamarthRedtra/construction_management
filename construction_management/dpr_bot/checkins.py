@@ -3,7 +3,7 @@
 
 """Employee Checkins from an approved site report, only when the attendance approver asks for them.
 
-One IN and one OUT per present person and shift, as HR enters them in Bulk Employee Checkin. They carry
+One IN and one OUT per present person and shift, the roster's engineer and foremen included, as HR enters them in Bulk Employee Checkin. They carry
 the report's name in ``device_id``, so a later correction of the report can replace its own check-ins.
 Check-ins from anywhere else are never changed: whoever has them for those hours is skipped and named.
 """
@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, get_datetime, get_time, getdate
+from frappe.utils import add_days, flt, get_datetime, get_time, getdate
 
 from construction_management.dpr_bot import form_data
 
@@ -33,7 +33,7 @@ def made(report) -> list:
 
 
 def shift_times(report, worker) -> tuple[datetime, datetime] | None:
-	"""When the person came and left. A shift that ends past midnight ends on the next day."""
+	"""When the person came and left, with their extra hours. A shift that ends past midnight ends on the next day."""
 	shift = (worker.get("shift") or "Day").lower()
 	start = worker.get("time_in") or report.get(f"{shift}_in")
 	end = worker.get("time_out") or report.get(f"{shift}_out")
@@ -44,7 +44,9 @@ def shift_times(report, worker) -> tuple[datetime, datetime] | None:
 	if shift == "night" and start.hour < 12:
 		start += timedelta(days=1)
 	end = datetime.combine(start.date(), get_time(end))
-	return start, end if end > start else end + timedelta(days=1)
+	if end <= start:
+		end += timedelta(days=1)
+	return start, end + timedelta(hours=flt(worker.get("extra_hours")))
 
 
 def _other_sessions(report, employees: list) -> dict:
@@ -222,6 +224,8 @@ def site_row(report) -> dict:
 				"shift": w.get("shift") or "Day",
 				"status": w.status,
 				"moved_to": w.get("moved_to"),
+				"extra_hours": flt(w.get("extra_hours")),
+				"staff_role": w.get("staff_role") or "",
 				"time": f"{times[0]:%H:%M}–{times[1]:%H:%M}" if times else "",
 				"also_at": also.get(w.employee) or [],
 				"checkin": row.get("state") or "",
@@ -286,8 +290,8 @@ def day_overview(day) -> dict:
 			"to_approve": sum(1 for s in sites if s["sent"] and not s["approved"]),
 			"approved": sum(1 for s in sites if s["approved"]),
 			"not_sent": sum(1 for s in sites if not s["sent"]),
-			"present": len({w["employee"] for s in sites for w in s.get("workers", []) if w["status"] == "Present"}),
-			"absent": len({w["employee"] for s in sites for w in s.get("workers", []) if w["status"] == "Absent"}),
+			"present": len({w["employee"] for s in sites for w in s.get("workers", []) if w["status"] == "Present" and not w["staff_role"]}),
+			"absent": len({w["employee"] for s in sites for w in s.get("workers", []) if w["status"] == "Absent" and not w["staff_role"]}),
 			"subcontractor": sum(s.get("subcontractor") or 0 for s in sites),
 		},
 	}

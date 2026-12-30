@@ -12,7 +12,12 @@
   "stock_entry",
   "boq_item",
   "project_site",
-  "activity"
+  "activity",
+  "said",
+  "suggested",
+  "stock_counted",
+  "physical_stock",
+  "system_stock"
  ],
  "fields": [
   {
@@ -75,10 +80,46 @@
    "fieldtype": "Int",
    "label": "Activity",
    "read_only": 1
+  },
+  {
+   "fieldname": "said",
+   "fieldtype": "Data",
+   "label": "Written by the Site",
+   "read_only": 1,
+   "length": 200
+  },
+  {
+   "fieldname": "suggested",
+   "fieldtype": "Check",
+   "label": "Suggested by the Bot",
+   "read_only": 1,
+   "description": "The bot matched this by itself. The DPR approver has to check it."
+  },
+  {
+   "default": "0",
+   "fieldname": "stock_counted",
+   "fieldtype": "Check",
+   "label": "Stock Counted",
+   "read_only": 1
+  },
+  {
+   "depends_on": "stock_counted",
+   "fieldname": "physical_stock",
+   "fieldtype": "Float",
+   "label": "Physical Stock",
+   "read_only": 1,
+   "description": "Left on site as counted by the site"
+  },
+  {
+   "depends_on": "stock_counted",
+   "fieldname": "system_stock",
+   "fieldtype": "Float",
+   "label": "ERP Stock After Use",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-12-29 20:00:00.000000",
+ "modified": "2026-12-30 21:00:00.000000",
  "module": "Construction Management",
  "name": "Site Daily Report Material",
  "owner": "Administrator",

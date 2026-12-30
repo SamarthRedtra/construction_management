@@ -20,6 +20,8 @@ class DPRBotSettings(Document):
 			frappe.throw(_("The CEO report time must be after the ask time."))
 		if any(t <= ask_at or t >= report_at for t in follow_ups):
 			frappe.throw(_("Follow-up times must be between the ask time and the CEO report time."))
+		if cint(self.chat_report) and not self.openrouter_api_key:
+			frappe.throw(_("Enter the OpenRouter API key to take the report by chat."))
 		if cint(self.enabled):
 			if cint(self.pilot_mode) and not [r for r in self.pilot_projects if r.project]:
 				frappe.throw(_("Add at least one pilot project, or turn pilot mode off."))

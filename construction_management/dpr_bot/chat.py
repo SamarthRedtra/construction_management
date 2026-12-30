@@ -4,12 +4,14 @@
 """Personal chat with the DPR Assistant in Raven: fill the DPR, see it explained, answer its questions.
 
 Works with fixed rules, no AI service: the message is matched to one of the topics below, and the
-answer is built from the ERP with the person's own access. ``open_dpr`` also serves "AI DPR" in the
+answer is built from the ERP with the person's own access. With "Take the Report by Chat" an engineer's
+message is read for the open report first (conversation.py). ``open_dpr`` also serves "AI DPR" in the
 project groups (erp_ai).
 """
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections import Counter
 from html import escape
@@ -20,11 +22,12 @@ from frappe.utils import add_days, cint, flt, formatdate, get_datetime, getdate,
 
 from construction_management.ai_employees import questions
 from construction_management.ai_employees.raven import as_bot_runner, full_name, post
-from construction_management.dpr_bot import api, approvals, checks, engine, form_data
+from construction_management.dpr_bot import api, approvals, checks, conversation, engine, form_data
 
 REPORT = engine.REPORT
 DPR = "Daily Progress Record"
 REFRESH_EVENT = "dpr_chat_questions"
+OPEN_EVENT = "dpr_open_thread"
 STATE_SECONDS = 24 * 60 * 60  # how long the chat remembers the project
 ANSWER_MINUTES = 60  # how long a message counts as the answer to the question shown last
 MAX_ROWS = 30
@@ -34,6 +37,7 @@ MAX_PROJECTS = 8
 QUESTIONS = (
 	("fill", "Fill today's DPR", "all"),
 	("fill", "Fill yesterday's DPR", "all"),
+	("fill", "Fill another date", "all"),
 	("mine", "My DPR status", "all"),
 	("waiting", "What waits for my approval", "approver"),
 	("missing", "Who has not sent the DPR", "manager"),
@@ -46,7 +50,7 @@ QUESTIONS = (
 )
 # Checked in this order: the first topic with a matching word wins.
 TOPICS = {
-	"help": r"help|menu|hi|hello|hey|options|how (does|do) (this|it|you) work|what can (you|i) (do|ask)",
+	"help": r"help|menu|hi+|hello|hey+|options|how (does|do) (this|it|you) work|what can (you|i) (do|ask)",
 	"answer": r"answer|open questions?",
 	"explain": r"explain|why|reasons?|compare|unusual|numbers?|too (much|high)|so (much|high)|this much",
 	"waiting": r"approv(e|al|als|ed)|waits?|waiting",
@@ -64,6 +68,17 @@ FILLER = re.compile(
 	r"project|site|day|daily|dprs?|reports?|today|details?|full|now|filled|done|sent|high|open|questions?|numbers?|fill)\b",
 	re.IGNORECASE,
 )
+GREETING = re.compile(r"^(hi+|hey+|hello+|dear|good (morning|afternoon|evening))\b[\s,!.]+(?=\S)", re.IGNORECASE)
+ANOTHER_DAY = re.compile(r"\b(another|other|different|older|previous|change|change the) (date|day)('?s)?\b", re.IGNORECASE)
+MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+MONTH = r"(?P<month>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\b\.?"
+IN_WORDS = re.compile(  # 28 Dec, 28th of December 2026, Dec 28
+	rf"\b(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?: of)?[\s-]+{MONTH}(?:[\s,-]+(?P<year>20\d\d))?\b"
+	rf"|\b{MONTH.replace('month', 'month2')}\s+(?P<day2>\d{{1,2}})(?:st|nd|rd|th)?(?:[\s,]+(?P<year2>20\d\d))?\b",
+	re.IGNORECASE,
+)
+WEEKDAY = re.compile(r"\b(?:last |on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.IGNORECASE)
+WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 STOP = re.compile(r"^(stop|cancel|later|exit)$", re.IGNORECASE)
 SKIP = re.compile(r"^(skip|next)$", re.IGNORECASE)
 AI_PREFIX = re.compile(r"^\s*[@/]?ai\b[\s:,.!-]*", re.IGNORECASE)
@@ -72,8 +87,22 @@ AI_PREFIX = re.compile(r"^\s*[@/]?ai\b[\s:,.!-]*", re.IGNORECASE)
 # ---------------------------------------------------------------- Raven
 
 
+def dm_of(channel):
+	"""The personal chat a channel belongs to: itself, or the chat a thread was opened in."""
+	if channel and not isinstance(channel, str) and not (channel.is_direct_message or channel.is_dm_thread):
+		return None  # a group: every message in Raven comes by here
+	name = channel if isinstance(channel, str) else channel and channel.get("name")
+	fields = ["name", "is_thread", "is_dm_thread", "is_direct_message", "dm_user_1", "dm_user_2"]
+	row = name and frappe.db.get_value("Raven Channel", name, fields, as_dict=True)
+	if row and row.is_thread and row.is_dm_thread:
+		parent = frappe.db.get_value("Raven Message", row.name, "channel_id")
+		row = parent and frappe.db.get_value("Raven Channel", parent, fields, as_dict=True)
+	return row or None
+
+
 def is_own_dm(channel) -> bool:
-	"""The personal chat between somebody and the DPR Assistant, while the bot is switched on."""
+	"""The personal chat between somebody and the DPR Assistant, or a thread in it, while the bot is switched on."""
+	channel = dm_of(channel)
 	if not channel or not cint(channel.is_direct_message) or not engine.ready():
 		return False
 	settings = engine.get_settings()
@@ -85,8 +114,25 @@ def is_own_dm(channel) -> bool:
 
 def on_raven_message(doc, method=None) -> None:
 	"""Raven Message after_insert. Must never stop a message from being sent."""
+	if doc.message_type == "Text":
+		_take(doc)
+
+
+def on_raven_photo(doc, method=None) -> None:
+	"""Raven Message on_update: Raven makes the message first, and it becomes an image when the file is there."""
+	before = doc.get_doc_before_save()
+	if doc.message_type == "Image" and doc.file and not (before and before.file):
+		_take(doc)
+
+
+def _take(doc) -> None:
 	try:
-		if cint(doc.is_bot_message) or doc.message_type != "Text" or doc.owner != frappe.session.user:
+		if cint(doc.is_bot_message) or doc.owner != frappe.session.user:
+			return
+		by_chat = conversation.active()
+		if (getattr(doc, "flags", None) or {}).get("already_read"):
+			return
+		if doc.message_type == "Image" and not by_chat:
 			return
 		if not is_own_dm(frappe.get_cached_doc("Raven Channel", doc.channel_id)):
 			return
@@ -94,7 +140,7 @@ def on_raven_message(doc, method=None) -> None:
 			return
 		frappe.enqueue(
 			"construction_management.dpr_bot.chat.reply",
-			queue="short",
+			queue="default" if by_chat else "short",  # the AI service may need a minute
 			enqueue_after_commit=True,
 			message=doc.name,
 			user=doc.owner,
@@ -109,8 +155,13 @@ def reply(message: str, user: str) -> None:
 	if doc.owner != user:
 		return
 	frappe.set_user(user)
+	with conversation.talking_in(doc.channel_id):
+		_reply(doc, user)
+
+
+def _reply(doc, user: str) -> None:
 	try:
-		html = respond(doc.get("content") or strip_html(doc.text or ""))
+		html = _answer_to(doc, user)
 	except (frappe.PermissionError, frappe.ValidationError, frappe.DoesNotExistError) as e:
 		frappe.db.rollback()
 		frappe.clear_messages()
@@ -119,25 +170,120 @@ def reply(message: str, user: str) -> None:
 		frappe.db.rollback()
 		frappe.log_error(title="DPR Assistant: a chat message failed")
 		html = f"<p>{_('Something went wrong with that. The office has the details in the Error Log.')}</p>"
-	with as_bot_runner():
-		post(engine.get_bot(engine.get_settings()), doc.channel_id, html)
+	if html:
+
+		def answer():
+			with as_bot_runner():
+				post(engine.get_bot(engine.get_settings()), doc.channel_id, html)
+
+		conversation.in_own_transaction(answer)
 	frappe.publish_realtime(REFRESH_EVENT, {"channel_id": doc.channel_id}, user=user, after_commit=True)
+
+
+def _answer_to(doc, user: str) -> str:
+	"""A button or an answer to an open question follows the rules here; the rest is the report by chat."""
+	text = doc.get("content") or strip_html(doc.text or "")
+	if conversation.active():
+		state = _state()
+		choosing = state.asked_project or state.asked_day
+		if doc.message_type == "Text" and STOP.match(text.strip()) and not _current_question(state) and conversation.leave(user):
+			return f"<p>{_('OK, I closed this report. Nothing was sent, and what you wrote is kept.')}</p>"
+		late = frappe.flags.dpr_report and conversation.FORGOTTEN.search(text)  # not the answer to a question about the sent report
+		if doc.message_type == "Image" or late or not (_current_question(state) or choosing or _is_button(text)):
+			taken, html = conversation.take_dm(doc, user)
+			if taken or doc.message_type == "Image":
+				return html
+	return respond(text)
+
+
+def _is_button(text: str) -> bool:
+	return text.strip().lower().replace("’", "'") in {question.lower() for _topic, question, _who in QUESTIONS}
+
+
+def expect_answers(user: str, project: str, names: list[str], thread: str) -> None:
+	state = {"project": project, "questions": names, "total": len(names), "question_at": str(now_datetime())}
+	with conversation.talking_in(thread):
+		frappe.cache.set_value(_state_key(user), state, expires_in_sec=STATE_SECONDS)
+
+
+def answer_aside(text: str, project: str) -> str | None:
+	"""The answer to a question asked in the middle of a report; None when it is not a question for these rules."""
+	if read(text).topic in (None, "fill", "answer"):
+		return None
+	_remember({"project": project})
+	return respond(text)
+
+
+def ask_for_project(message: str | None = None) -> str:
+	"""Somebody wrote about work and has several projects, or wants to change the project."""
+	_remember({"asked_project": "fill", "message": message})
+	return _which_project(frappe._dict())
+
+
+def _links_hidden() -> bool:
+	"""Who reports by chat gets no links to the form; approvers and managers do."""
+	return conversation.active() and not (
+		_sees_every_project() or any(approvals.can_approve(part) for part in approvals.STATUS)
+	)
 
 
 @frappe.whitelist(methods=["GET"])
 def chat_questions(channel_id: str) -> list[dict]:
-	"""[{text, label}] to offer above the message box of this chat; empty in every other chat."""
-	channel = frappe.db.get_value(
-		"Raven Channel", channel_id, ["is_direct_message", "dm_user_1", "dm_user_2"], as_dict=True
-	)
-	if not is_own_dm(channel) or frappe.session.user not in _chat_users(channel):
+	"""[{text, label}] to offer above the message box of this chat; empty in every other chat.
+
+	With ``fill`` a button puts that text in the message box instead of sending its own.
+	"""
+	if not _own_chat(channel_id):
 		return []
-	state = _state()
-	if _current_question(state):
-		return [_button("Skip"), _button("Stop")]
-	if state.asked_project:
-		return [_button(engine._project_label(p)) for p in _likely_projects()] + [_button("Cancel")]
-	return [_button(text) for _topic, text in _questions_for_me()]
+	with conversation.talking_in(channel_id):
+		state = _state()
+		if _current_question(state):
+			return [_button("Skip"), _button("Stop")]
+		if state.asked_project:
+			return [_button(engine._project_label(p)) for p in _likely_projects()] + [_button("Cancel")]
+		if state.asked_day:
+			return [_button(day.strftime("%a %d-%m-%Y")) for day in _days_to_fill(state.project)] + [_button("Cancel")]
+		answers = conversation.quick_answers(frappe.session.user) if conversation.active() else None
+		if answers is not None:  # a report is open: only what helps to answer
+			lines = conversation.open_format(frappe.session.user)
+			one = [{**_button(_("One format")), "fill": conversation.format_html(lines)}] if lines else []
+			buttons = [_button(text) for text in answers]
+			# The format is for the beginning; later the answers come first, as a phone shows only two or three
+			return one + buttons if conversation.is_first_question(frappe.session.user) else buttons + one
+		about_it = ("explain", "people", "material", "work")
+		return [_button(text) for topic, text in _questions_for_me() if topic in about_it or not frappe.flags.dpr_report]
+
+
+@frappe.whitelist(methods=["GET"])
+def chat_form(channel_id: str) -> dict | None:
+	"""The open question of this thread's report as a list to tick (chat_form.py); None when there is none."""
+	if not _own_report_chat(channel_id):
+		return None
+	from construction_management.dpr_bot import chat_form as lists
+
+	with conversation.talking_in(channel_id):
+		if not frappe.flags.dpr_report or _current_question(_state()):
+			return None
+		return lists.form(frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
+def send_chat_form(channel_id: str, report: str, asking: str, picks) -> None:
+	"""What was ticked. Only for the report of this thread."""
+	if not _own_report_chat(channel_id):
+		frappe.throw(_("This is not your chat with Aamaliya."), frappe.PermissionError)
+	from construction_management.dpr_bot import chat_form as lists
+
+	with conversation.talking_in(channel_id):
+		lists.send(frappe.session.user, report, asking, lists.read_picks(picks))
+
+
+def _own_chat(channel_id: str) -> bool:
+	return is_own_dm(channel_id) and frappe.session.user in _chat_users(dm_of(channel_id))
+
+
+def _own_report_chat(channel_id: str) -> bool:
+	return conversation.active() and _own_chat(channel_id)
 
 
 def _chat_users(channel) -> set:
@@ -162,12 +308,16 @@ def _questions_for_me() -> list[tuple[str, str]]:
 # ---------------------------------------------------------------- what the chat remembers
 
 
-def _state_key() -> str:
-	return f"dpr_chat:{frappe.session.user}"
+def _state_key(user: str | None = None) -> str:
+	"""Each report's thread remembers its own; the main chat too."""
+	return f"dpr_chat:{user or frappe.session.user}:{frappe.flags.dpr_report or ''}"
 
 
 def _state() -> frappe._dict:
-	return frappe._dict(frappe.cache.get_value(_state_key(), expires=True) or {})
+	state = frappe._dict(frappe.cache.get_value(_state_key(), expires=True) or {})
+	if frappe.flags.dpr_report and not state.project:
+		state.project = frappe.db.get_value(REPORT, frappe.flags.dpr_report, "project")
+	return state
 
 
 def _remember(state: dict) -> None:
@@ -179,7 +329,9 @@ def _current_question(state) -> str | None:
 	if not state.questions or not state.question_at:
 		return None
 	age = (now_datetime() - get_datetime(state.question_at)).total_seconds()
-	return state.questions[0] if age < ANSWER_MINUTES * 60 else None
+	if age >= ANSWER_MINUTES * 60 or not frappe.db.exists(questions.DOCTYPE, state.questions[0]):
+		return None
+	return state.questions[0]
 
 
 # ---------------------------------------------------------------- reading a message
@@ -188,7 +340,9 @@ def _current_question(state) -> str | None:
 def read(text: str) -> frappe._dict:
 	"""Topic, day, project and what is left (an item name), from one message."""
 	text = " ".join(AI_PREFIX.sub("", text or "").replace("’", "'").split()).strip(" ?.!")
-	day, rest = _day(re.sub(r"'s\b", "", text))
+	text = GREETING.sub("", text)
+	another_day = bool(ANOTHER_DAY.search(text))
+	day, rest = _day(re.sub(r"'s\b", "", ANOTHER_DAY.sub(" ", text)))
 	project = None
 	for word in re.findall(r"[\w./-]+", rest):
 		project = frappe.db.get_value("Project", word) or frappe.db.get_value("Project", {"custom_project_no": word})
@@ -198,21 +352,21 @@ def read(text: str) -> frappe._dict:
 			rest = re.sub(re.escape(label), " ", rest, flags=re.IGNORECASE) if label.lower() in rest.lower() else rest
 			rest = re.sub(rf"(?<![\w-]){re.escape(word)}(?![\w-])", " ", rest)
 			break
-	topic = next((key for key, pattern in TOPICS.items() if pattern.search(rest)), None)
+	topic = next((key for key, pattern in TOPICS.items() if pattern.search(rest)), "fill" if another_day else None)
 	left = TOPICS[topic].sub(" ", rest) if topic else rest
 	left = " ".join(FILLER.sub(" ", re.sub(r"[?!,;:]", " ", left)).split())
-	return frappe._dict(text=text, topic=topic, day=day, project=project, left=left)
+	return frappe._dict(text=text, topic=topic, day=day, project=project, left=left, another_day=another_day and not day)
 
 
 def _day(text: str) -> tuple:
 	"""(day or None, the text without it)."""
 	today = getdate(now_datetime())
-	for word, day in (("today", today), ("yesterday", add_days(today, -1))):
+	for word, day in (("today", today), ("day before yesterday", add_days(today, -2)), ("yesterday", add_days(today, -1))):
 		if re.search(rf"\b{word}\b", text, re.IGNORECASE):
 			return getdate(day), re.sub(rf"\b{word}\b", " ", text, flags=re.IGNORECASE)
 	found = re.search(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b|\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b", text)
 	if not found:
-		return None, text
+		return _day_in_words(text, today)
 	y, m, d = found.group(1, 2, 3) if found.group(1) else found.group(6, 5, 4)
 	try:
 		day = getdate(f"{int(y) + 2000 if len(y) == 2 else y}-{int(m):02d}-{int(d):02d}")
@@ -221,11 +375,30 @@ def _day(text: str) -> tuple:
 	return day, f"{text[: found.start()]} {text[found.end() :]}"
 
 
+def _day_in_words(text: str, today) -> tuple:
+	"""28 Dec, Dec 28 2026, Monday: the last one that has been, as reports are about days that were."""
+	found = IN_WORDS.search(text)
+	if found:
+		number, month, year = (found.group(k) or found.group(f"{k}2") for k in ("day", "month", "year"))
+		try:
+			day = datetime.date(int(year or today.year), MONTHS.index(month[:3].lower()) + 1, int(number))
+			if not year and day > getdate(add_days(today, 180)):  # "28 Dec" in January
+				day = day.replace(year=day.year - 1)
+		except ValueError:
+			return None, text
+	else:
+		found = WEEKDAY.search(text)
+		if not found:
+			return None, text
+		day = getdate(add_days(today, -((today.weekday() - WEEKDAYS.index(found.group(1).lower())) % 7)))
+	return day, f"{text[: found.start()]} {text[found.end() :]}"
+
+
 def respond(text: str) -> str:
 	"""The answer (HTML) to one message of the current user."""
 	state = _state()
 	request = read(text)
-	if STOP.match(request.text) and (state.questions or state.asked_project):
+	if STOP.match(request.text) and (state.questions or state.asked_project or state.asked_day):
 		_remember({"project": state.project})
 		return f"<p>{_('OK. Pick a question below whenever you need me.')}</p>"
 	current = _current_question(state)
@@ -236,7 +409,15 @@ def respond(text: str) -> str:
 		if not request.topic or request.left:
 			return _take_answer(state, current, text)
 
+	if state.asked_day and request.topic in (None, "fill") and not request.another_day:
+		short = re.fullmatch(r"\D*(\d{1,2})[-/. ](\d{1,2})\D*", request.text)  # 28-12
+		day = request.day or (_day(f"{short.group(1)} {MONTHS[int(short.group(2)) - 1]}")[0] if short and 1 <= int(short.group(2)) <= 12 else None)
+		if not day:
+			return _which_day(state.project, _("I did not understand that date."))
+		_remember({"project": state.project})
+		return open_dpr(state.project, day, here=True)
 	if not request.topic and state.asked_project:
+		request.another_day = bool(state.another_day)
 		request.topic, request.day = state.asked_project, request.day or (getdate(state.day) if state.day else None)
 	if not request.topic and not request.project:
 		found = _projects_named(request.left)
@@ -252,9 +433,10 @@ def respond(text: str) -> str:
 			_remember({"project": state.project})
 		return GENERAL[request.topic](request)
 
+	request.message = state.message if state.asked_project else None
 	project = _choose_project(request, state)
 	if not project:
-		_remember({"project": state.project, "asked_project": request.topic, "day": str(request.day or "")})
+		_remember({"project": state.project, "asked_project": request.topic, "day": str(request.day or ""), "message": state.message, "another_day": request.another_day})
 		return _which_project(request)
 	request.project = project
 	_remember({"project": project})
@@ -354,8 +536,11 @@ def _which_project(request) -> str:
 # ---------------------------------------------------------------- fill
 
 
-def open_dpr(project: str, day=None) -> str:
-	"""The link to fill the day's DPR when it was not sent yet, else who sent it and its approvals."""
+def open_dpr(project: str, day=None, here: bool = False, message: str | None = None) -> str:
+	"""The link to fill the day's DPR when it was not sent yet, else who sent it and its approvals.
+
+	Who reports by chat is asked there instead. ``here``: this is that chat; ``message``: what was written already.
+	"""
 	today = getdate(now_datetime())
 	day = getdate(day or today)
 	if day > today:
@@ -380,6 +565,18 @@ def open_dpr(project: str, day=None) -> str:
 		from construction_management.raven_integrations.project_channel import get_channel_for_project
 
 		report = engine.new_report(project, day, get_channel_for_project(project), roster, engineers)
+	user = frappe.session.user
+	# Whoever asks here for a DPR fills it here, also a manager or an approver
+	if conversation.active() and (here or conversation.is_engineer(project, day, user)):
+		if not here:
+			conversation.start(report, [user])
+			return f"<p>📝 {heading}: {_('I wrote to you in my chat, please answer there.')}</p>{engine._chat_link(report.name)}"
+		if message:
+			frappe.db.commit()
+			conversation.read_messages(report.name, user, message)
+		elif not (conversation.read_state(report).turn.get(user) and conversation.thread_of(report.name, user)):
+			conversation.begin(report, user)
+		return conversation.show_thread(user, report.name)
 	started = bool(report.workers or report.work_items)
 	status = _("The DPR is started but not sent") if started else _("No site report is sent yet")
 	parts = [f"<p>📝 {status}: {heading}</p>"]
@@ -394,7 +591,8 @@ def open_dpr(project: str, day=None) -> str:
 
 def already_sent(report) -> str:
 	heading = f"<strong>{escape(engine._project_label(report.project))}</strong>, {formatdate(report.report_date)}"
-	return f"<p>✅ {_('The DPR is already sent')}: {heading}</p>{_sent_line(report)}{_sent_links(report)}"
+	links = f"{engine.filled_line(report)}<p>{_('To change something, write it in the thread of this report. I pass it to the DPR approver.')}</p>" if _links_hidden() else _sent_links(report)
+	return f"<p>✅ {_('The DPR is already sent')}: {heading}</p>{_sent_line(report)}{links}"
 
 
 def _sent_links(report) -> str:
@@ -450,7 +648,27 @@ def _approval_text(report) -> str:
 
 
 def _fill(request) -> str:
-	return open_dpr(request.project, request.day)
+	if request.another_day:
+		return _which_day(request.project)
+	return open_dpr(request.project, request.day, here=True, message=request.message)
+
+
+def _days_to_fill(project: str) -> list:
+	"""The last days that can still be filled and were not sent, the latest first."""
+	today = getdate(now_datetime())
+	days = [getdate(add_days(today, -i)) for i in range(api.EDIT_DAYS + 1)]
+	sent = frappe.get_all(REPORT, filters={"project": project, "report_date": ["in", days], "status": "Submitted"}, pluck="report_date")
+	return [day for day in days if day not in sent]
+
+
+def _which_day(project: str, note: str = "") -> str:
+	_check_project(project)
+	_remember({"project": project, "asked_day": 1})
+	label = f"<strong>{escape(engine._project_label(project))}</strong>"
+	which = _("Which date for {0}? Pick one below, or type it, for example 28 Dec.").format(label)
+	if not _sees_every_project():
+		which += " " + _("The last {0} days can be filled.").format(api.EDIT_DAYS)
+	return f"<p>{note} {which}</p>"
 
 
 # ---------------------------------------------------------------- status
@@ -492,7 +710,9 @@ def _mine(request) -> str:
 	for row in rows:
 		status = status_words(details[row["name"]])
 		table.append([row["report_date_label"], row["project_label"], status, (_("Open"), engine.form_url(row["name"]))])
-	return f"<p><strong>{_('Your DPRs')}</strong></p>" + _table([_("Date"), _("Project"), _("Status"), ""], table)
+	columns = 3 if _links_hidden() else 4
+	head = [_("Date"), _("Project"), _("Status"), ""]
+	return f"<p><strong>{_('Your DPRs')}</strong></p>" + _table(head[:columns], [cells[:columns] for cells in table])
 
 
 def _waiting(request) -> str:
@@ -634,6 +854,9 @@ def _people(report, request) -> str:
 		return f"<p>{_('Attendance is not marked yet. The roster has {0} workers.').format(cint(report.roster_workers))}</p>" + _link(
 			report, _("Mark attendance")
 		)
+	staff = [f"{w['employee_name']} ({_(w['staff_role'])}{', ' + _('absent') if w['status'] == 'Absent' else ''})" for w in rows if w["staff_role"]]
+	extra = [f"{w['employee_name']} {w['extra_hours']:g} h" for w in rows if w["extra_hours"]]
+	rows = [w for w in rows if not w["staff_role"]]
 	named = len({w["employee"] for w in rows if w["status"] == "Present"})
 	present = cint(report.labour_worked) if report.labour_worked is not None else named
 	lines = [f"{_('Roster')}: {cint(report.roster_workers)}", f"{_('Present')}: <strong>{present}</strong>"]
@@ -645,6 +868,7 @@ def _people(report, request) -> str:
 	added = [w["employee_name"] for w in rows if w["status"] == "Present" and not w["on_roster"] and not w["moved_from"]]
 	for title, names in (
 		(_("Absent"), absent), (_("Moved to another site"), moved), (_("Came from another site"), arrived), (_("Not on the roster"), added),
+		(_("Engineer and foreman"), staff), (_("Extra hours"), extra),
 	):  # fmt: skip
 		if names:
 			names = list(dict.fromkeys(names))
@@ -722,7 +946,7 @@ def work_lines(report) -> list[str]:
 		unit = escape(row.unit or "")
 		place = f" ({escape(sites[row.project_site])})" if row.project_site in sites else ""
 		text = f"<strong>{escape(row.label or '')}: {checks._qty(row.qty)} {unit}</strong>{place}"
-		people = cint(row.worker_count)
+		people = cint(row.worker_count) + cint(row.get("subcontractors"))
 		if people and flt(row.qty):
 			text += f". {_('{0} people, {1} {2} each').format(people, checks._qty(flt(row.qty) / people), unit)}"
 		# The usual is per day for the whole item, so it only compares with a single line
@@ -883,6 +1107,12 @@ def save_answer(name: str, text: str, via: str = "chat"):
 
 
 def _take_answer(state, name: str, text: str) -> str:
+	numbered = questions.split_answers(text) if len(state.questions) > 1 else {}
+	if numbered:  # "1. … 2. …" for the questions sent together
+		for number, answer in numbered.items():
+			if number <= len(state.questions):
+				save_answer(state.questions[number - 1], answer)
+		return _show_question(state, f"<p>{_('Noted ✅')}</p>")
 	question = save_answer(name, text)
 	if not question:  # answered elsewhere meanwhile
 		return _show_question(state)
@@ -922,6 +1152,8 @@ def _table(headers: list[str], rows: list[list]) -> str:
 
 
 def _link(report, label: str) -> str:
+	if _links_hidden():
+		return ""
 	return f"<p>👉 {engine._form_link(report.name, label)}</p>"
 
 
