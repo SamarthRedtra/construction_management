@@ -84,7 +84,7 @@ def _places(lists) -> list[dict]:
 def _site_fields(places: list[dict], name: str | None = None) -> list[dict]:
 	"""The villa, or a new one with its name, as in Bulk DPR Entry."""
 	return [
-		_field("site", _("Villa or area"), "select", options=[*places, _choice(NEW_SITE, _("+ New site"))]),
+		_field("site", _("Villa or area"), "select", options=[_choice(NEW_SITE, _("+ New site")), *places]),
 		_field("new_site", _("Name of the new site"), "text", optional=True, when={"key": "site", "value": NEW_SITE}, **({"default": name} if name else {})),
 	]
 
@@ -110,7 +110,7 @@ def _work_form(draft, lists) -> tuple:
 	order = {b: i for i, b in enumerate(lists.done_before.get(None, []))}
 	boq = sorted(lists.boq.values(), key=lambda b: order.get(b["boq_item"], len(order)))
 	fields = [
-		*(_site_fields(_places(lists)) if lists.sites else []),
+		*_site_fields(_places(lists)),
 		_field("layer", _("Layer or activity, e.g. primer"), "text", optional=True),
 		_field("quantity", _("Completed today")),
 		_field("people", _("People"), whole=True),
@@ -164,15 +164,24 @@ def _units(items: list[str]) -> dict:
 	}
 
 
-def _item_options(lists, field_key: str, fields) -> list[dict]:
-	"""The project's materials, the ones used lately first, each with its own units."""
-	rows = sorted(lists["items"].values(), key=lambda i: (-cint(lists.used_lately.get(i["item_code"])), i["item_name"]))
+def _item_options(lists, field_key: str, fields, in_stock_first: bool = False) -> list[dict]:
+	"""The project's materials, the ones used lately first, each with its own units and what the site has of it."""
+	stock = lists.get("left_before") or {}
+
+	def order(item):
+		empty = in_stock_first and bool(stock) and flt(stock.get(item["item_code"]), 3) <= 0
+		return empty, -cint(lists.used_lately.get(item["item_code"])), item["item_name"]
+
+	rows = sorted(lists["items"].values(), key=order)
 	units = _units([i["item_code"] for i in rows])
 	out = []
 	for item in rows:
 		own = units.get(item["item_code"]) or {item["uom"]: 1}
 		unit = _field("unit", _("Unit"), "select", options=[_choice(u, u) for u in own], default=next(iter(own)))
-		row = {**_choice(item["item_code"], item["item_name"]), "fields": [_field(field_key, *fields[0]), unit, *fields[1:]]}
+		row = {**_choice(item["item_code"], item["item_name"]), "fields": [_field(field_key, *fields[0]), {**unit, "once": True}, *fields[1:]]}
+		if item["item_code"] in stock:
+			row["stock_unit"], size = next(iter(own.items()))
+			row["stock"] = max(flt(stock[item["item_code"]] / size, 3), 0)
 		if any(f["key"] == "left" for f in fields[1:]) and item["item_code"] in (lists.left_before or {}):
 			row["before"] = {u: flt(lists.left_before[item["item_code"]] / size, 3) for u, size in own.items()}
 		out.append(row)
@@ -196,23 +205,38 @@ def _done_works(draft) -> list[dict]:
 	]
 
 
+def _used_on(draft, lists, works: list[dict], item: str | None) -> list[dict]:
+	"""The BOQ service the material was used on: already chosen when it is the only one, or the only one that usually takes it."""
+	if not works:
+		return []
+	usual = (lists.get("form") or {}).get("usual_materials") or {}
+	likely = [
+		o["value"] for o in works
+		if len(works) == 1 or item in [m["item_code"] for m in usual.get(draft["work"][cint(o["value"]) - 1]["boq"]) or []]
+	]  # fmt: skip
+	return [_field("work", _("Used on (BOQ service)"), "select", options=works, **({"default": likely[0]} if len(likely) == 1 else {}))]
+
+
 def _material_form(draft, lists) -> tuple:
 	works = _done_works(draft)
-	where = [_field("work", _("Used on"), "select", options=works)] if len(works) > 1 else []
 	if draft["materials"]:
 		rows = []
 		for number, m in enumerate(draft["materials"], 1):
 			fields = [
 				*([] if m["quantity"] else [_field("quantity", _("Used today"), unit=m["unit"] or "")]),
-				*([] if m["work_number"] else where),
+				*([] if m["work_number"] or len(works) < 2 else _used_on(draft, lists, works, m["item"])),
 				*([] if m["left_on_site"] is not None else [_field("left", _("Left on site now"), unit=m["left_unit"] or m["unit"] or "", zero=True)]),
 			]
 			if fields:
 				rows.append({**_choice(str(number), m["name"]), "fields": fields, **_before(m, lists)})
 		return _("Fill in what is missing"), [_section("missing", "", rows, ticks=False)]
-	fields = [(_("Used today"),), _field("left", _("Left on site now"), zero=True), *where]
+	fields = [(_("Used today"),), _field("left", _("Left on site now"), zero=True, once=True)]
+	options = _item_options(lists, "quantity", fields, in_stock_first=True)
+	for option in options:
+		option["fields"] += _used_on(draft, lists, works, option["value"])
+	more = {"repeat": _("Also used on another BOQ service")} if len(works) > 1 else {}
 	return _("Material"), [
-		_section("material", _("Tick every material used today"), _item_options(lists, "quantity", fields), empty=_("No material used today"))
+		_section("material", _("Tick every material used today"), options, empty=_("No material used today"), **more)
 	]
 
 
@@ -418,8 +442,14 @@ def _apply_material(draft, rows, lists) -> list[str]:
 			lines.append(f"{option['label']}: {text}")
 	if "material" not in rows:
 		return lines
-	only = _done_works(draft)
+	only, units = _done_works(draft), {}
 	for option, v in rows["material"]:
+		# The unit and what is left are asked once for a material, also when it went into several works
+		if option["value"] in units:
+			v.update({"unit": units[option["value"]], "left": None, "left_calculated": False})
+			if not v["quantity"]:
+				continue
+		units.setdefault(option["value"], v["unit"])
 		draft["materials"].append(
 			{
 				"name": option["label"], "item": option["value"], "item_options": [], "quantity": v["quantity"], "unit": v["unit"],

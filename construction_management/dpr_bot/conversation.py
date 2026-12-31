@@ -59,6 +59,7 @@ UNITS = {word: unit for unit, words in UNITS.items() for word in words.split()}
 # An item counted in Nos is one roll, drum or set of it
 PACKS = set("roll sheet drum pail bucket bag set can box cylinder kit bottle carton board".split())
 MAX_CHOICES = 4
+MAX_NAMES = 15  # people named in the summary
 RECENT_DAYS = 60  # a product the project used in this time is suggested before others
 SHOWN_UNIT = {"M2": "m²", "M3": "m³", "LM": "running metres", "Nos": "pieces"}
 
@@ -1586,27 +1587,52 @@ def _tomorrow(draft: dict) -> str:
 	return ", ".join(p for p in parts if p)
 
 
+def _by_work(materials: list[dict], placed: dict) -> tuple[dict, list[str]]:
+	"""({work number: its materials}, materials without a work), in the engineer's words."""
+	line = lambda row: tuple(row.get(f) for f in api.LINE_FIELDS)  # noqa: E731
+	numbers = {line(place): number for number, place in placed.items() if place}
+	used, elsewhere = {}, []
+	for m in materials:
+		number = numbers.get(line(m)) or (next(iter(placed)) if len(placed) == 1 else None)
+		(used.setdefault(number, []) if number else elsewhere).append(m["said"])
+	return used, elsewhere
+
+
+def _present_names(draft: dict, lists) -> str:
+	"""Who was there, for the summary; only the number when they are many."""
+	names = [w["employee_name"] for w in lists.people.values() if not w["staff_role"] and w["employee"] not in draft["absent"] and w.get("status") != "Moved"]
+	confirmed = draft["nobody_absent"] or draft["absent"]
+	return ", ".join(names) if confirmed and len(names) <= MAX_NAMES else ""
+
+
 def summary(report, draft: dict, lists) -> str:
 	names = {w["employee"]: w["employee_name"] for w in lists.people.values()}
 	units = {b["boq_item"]: b["unit"] for b in lists.boq.values()}
 	placed = _placed(draft, lists)
-	rows = [
-		f"{_name(w)}: {_amount(w['quantity'], _shown(units.get(w['boq']) or w['unit']))}"
+	materials = _split_materials(draft, lists)
+	used, elsewhere = _by_work(materials, placed)
+	works = {
+		number: f"{_name(w)}: {_amount(w['quantity'], _shown(units.get(w['boq']) or w['unit']))}"
 		+ (f", {_('{0} people').format(_people_on(w)) if _people_on(w) > 1 else _('1 person')}" if _people_on(w) else "")
 		+ (f", {_('finished')}" if w["finished"] else "")
 		for number, w in enumerate(draft["work"], 1)
 		if number in placed
-	]
+	}
+	rows = []
+	for number, text in works.items():
+		rows += [text, *([f"↳ {_('Material')}: {', '.join(used[number])}"] if used.get(number) else [])]
 	rows += [_name(w) for w in draft["work"] if _without_quantity(w)]
 	if _no_work(draft):
 		rows.insert(0, _no_work_text(draft))
-	materials = _split_materials(draft, lists)
-	if materials:
-		rows.append(_("Material") + ": " + ", ".join(m["said"] for m in materials))
+	if elsewhere:
+		rows.append(_("Material") + ": " + ", ".join(elsewhere))
 	away = [names.get(e, e) for e in draft["absent"]] + draft["absent_not_in_list"]
 	size = _roster_size(lists)
 	present = size - _absent_labour(draft, lists) if size else draft["present_count"]
 	people = _("{0} present").format(draft["present_count"] or present or _own_labour(draft, lists))
+	there = _present_names(draft, lists) if size else ""
+	outside = _outside_labour(draft, lists)
+	people += f" ({there}{' + ' + _('{0} outside labour').format(outside) if outside else ''})" if there else ""
 	counted = size or away or _own_labour(draft, lists)
 	if _nobody_came(draft):
 		rows.append(_("Nobody came to the site"))

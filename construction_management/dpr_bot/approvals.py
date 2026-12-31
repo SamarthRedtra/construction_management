@@ -10,6 +10,7 @@ only when the approver ticks that (checkins.py).
 
 from __future__ import annotations
 
+from collections import Counter
 from html import escape
 
 import frappe
@@ -20,6 +21,7 @@ from construction_management.dpr_bot import checks, engine, form_data
 
 REPORT = engine.REPORT
 DPR = "Daily Progress Record"
+DAY_HOURS = 8
 WAITING, APPROVED = "Waiting", "Approved"
 ATTENDANCE, WORK = "attendance", "dpr"
 STATUS = {ATTENDANCE: "attendance_status", WORK: "dpr_status"}
@@ -294,7 +296,8 @@ def _write_draft(report, row) -> None:
 			"remarks": "\n".join(r for r in remarks if r),
 		}
 	)
-	# No labour here: labour on a DPR posts journal entries, and DPRs have carried none since October 2026.
+	# Shown with its cost, but a DPR posts no journal entry for labour
+	doc.set("employees", dpr_employees(report, row))
 	doc.set("absent_employees", [{"employee": w.employee} for w in form_data.labourers(report, "Absent")])
 	doc.set(
 		"materials",
@@ -307,6 +310,28 @@ def _write_draft(report, row) -> None:
 	doc.flags.from_site_report = True
 	doc.save(ignore_permissions=True)
 	row.dpr = doc.name
+
+
+def people_on(report, row) -> list[str]:
+	"""Our labour on one BOQ line: the people named for it, else everybody present."""
+	present = [w.employee for w in form_data.labourers(report)]
+	away = {w.employee for w in report.get("workers") or []} - {w.employee for w in report.get("workers") or [] if w.status == "Present"}
+	return [e for e in (row.get("workers") or "").splitlines() if e not in away] or present
+
+
+def dpr_employees(report, row) -> list[dict]:
+	"""The Employees of a line's DPR. A day is 8 hours, as in Bulk DPR Entry, plus the overtime.
+
+	Somebody on several DPRs of the day has the hours shared between them, else one day would count twice.
+	"""
+	lines = Counter(e for r in report.get("work_items") or [] if flt(r.qty) > 0 for e in people_on(report, r))
+	extra = {}
+	for w in form_data.labourers(report):
+		extra[w.employee] = extra.get(w.employee, 0) + flt(w.get("extra_hours"))
+	return [
+		{"employee": e, "hours": flt((DAY_HOURS + extra.get(e, 0)) / max(lines[e], 1), 2)}
+		for e in dict.fromkeys(people_on(report, row))
+	]
 
 
 def _same_line(child, row) -> bool:
@@ -385,6 +410,9 @@ def _copy_from_dpr(report, row, doc) -> None:
 		if _same_line(child, row):
 			child.update({"project_site": doc.project_sites, "activity": number})
 	row.update({"qty": flt(doc.area_covered), "project_site": doc.project_sites, "activity": number, "dpr_note": None})
+	people = [e.employee for e in doc.employees]
+	if set(people) != set(people_on(report, row)):
+		row.workers = "\n".join(people)  # corrected on the DPR: the next update of the draft keeps them
 	report.set("materials", keep)
 	for m in doc.materials:
 		report.append(

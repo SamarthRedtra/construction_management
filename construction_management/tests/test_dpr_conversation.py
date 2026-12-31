@@ -299,6 +299,7 @@ class TestTickLists(UnitTestCase):
 		with patch.object(chat_form, "_units", return_value={"I1": {"ROLL": 10, "M2": 1}}):
 			option = chat_form._material_form(draft, self._lists())[1][0]["options"][0]
 		self.assertEqual(option["before"], {"ROLL": 20, "M2": 200})
+		self.assertEqual((option["stock"], option["stock_unit"]), (20, "ROLL"))  # as the site counts it
 		pick = {"quantity": "9", "unit": "ROLL", "left": "11", "left_auto": "1"}
 		self.assertIn("11 ROLL left on site (calculated)", self._apply("material", draft, {"material": {"I1": [pick]}})[0])
 		item = {"item_code": "I1", "uom": "ROLL"}
@@ -309,6 +310,49 @@ class TestTickLists(UnitTestCase):
 		self.assertEqual(conversation._left_qty(counted["materials"][0], item), 10)
 		typed = _material(item="I1", quantity=30, unit="M2", work_number=1)
 		self.assertEqual(chat_form._before(typed, self._lists()), {"before": {"": 200}, "used": 30})
+
+	def _two_works(self):
+		return _draft(work=[_work(quantity=85, unit="sqm", site="SITE-1", boq="BOQ-1"), _work(quantity=20, unit="sqm", site="SITE-1", boq="BOQ-2", activity="primer")])
+
+	def test_every_material_names_its_boq_service(self):
+		one = _draft(work=[_work(quantity=85, unit="sqm", site="SITE-1", boq="BOQ-1")])
+		field = lambda draft, lists: next(f for f in chat_form._material_form(draft, lists)[1][0]["options"][0]["fields"] if f["key"] == "work")  # noqa: E731
+		self.assertEqual(field(one, self._lists())["default"], "1")
+		lists = self._lists()
+		self.assertNotIn("default", field(self._two_works(), lists))
+		lists.form["usual_materials"] = {"BOQ-2": [{"item_code": "I1"}]}
+		self.assertEqual(field(self._two_works(), lists)["default"], "2")
+
+	def test_one_material_on_two_boq_services(self):
+		draft = self._two_works()
+		entries = [{"quantity": "9", "unit": "ROLL", "left": "11", "work": "1"}, {"quantity": "2", "unit": "M2", "left": "5", "work": "2"}, {"work": "2"}]
+		self._apply("material", draft, {"material": {"I1": entries}})
+		self.assertEqual(
+			[(m["quantity"], m["unit"], m["left_on_site"], m["work_number"]) for m in draft["materials"]], [(9, "ROLL", 11, 1), (2, "ROLL", None, 2)]
+		)
+		self.assertEqual([p[1] for p in conversation._open_points(draft, _lists()) if p[0] == "material"], [])
+
+	def test_material_stands_below_its_work_in_the_summary(self):
+		row = lambda said, boq: {"said": said, "boq_item": boq, "project_site": "SITE-1", "activity": 1}  # noqa: E731
+		placed = {n: {"boq_item": f"BOQ-{n}", "project_site": "SITE-1", "activity": 1} for n in (1, 2)}
+		self.assertEqual(
+			conversation._by_work([row("membrane", "BOQ-1"), row("primer", "BOQ-2"), {"said": "tape"}], placed), ({1: ["membrane"], 2: ["primer"]}, ["tape"])
+		)
+		self.assertEqual(conversation._by_work([{"said": "tape"}], {1: placed[1]}), ({1: ["tape"]}, []))
+
+	def test_materials_in_stock_come_first_with_their_stock(self):
+		lists = self._lists()
+		lists["items"] = {k: {"item_code": k, "item_name": k, "uom": "ROLL"} for k in ("A", "B", "C")}
+		lists.left_before, lists.used_lately = {"A": 0, "B": 4, "C": -2}, {"A": 9}
+		options = chat_form._item_options(lists, "quantity", [("Used today",)], in_stock_first=True)
+		self.assertEqual([(o["value"], o["stock"]) for o in options], [("B", 4), ("A", 0), ("C", 0)])
+		lists.left_before = {}  # a project without a store
+		self.assertNotIn("stock", chat_form._item_options(lists, "quantity", [("Used today",)], in_stock_first=True)[0])
+
+	def test_new_site_is_the_first_choice_also_without_any_site(self):
+		for sites in ({}, _lists().sites):
+			fields = chat_form._work_form(_draft(), _lists(sites=sites, done_before={}))[1][0]["fields"]
+			self.assertEqual(next(f for f in fields if f["key"] == "site")["options"][0]["value"], chat_form.NEW_SITE)
 
 	def test_impossible_numbers(self):
 		for entry in ({"quantity": "-5"}, {"people": "2.5"}):
@@ -509,6 +553,7 @@ class TestConversation(DPRBotTestCase):
 		for target, name, value in (
 			(openrouter, "has_key", lambda: True),
 			(openrouter, "complete", self._ai),
+			(conversation.holidays, "day_off", lambda *_args: None),  # else the tests differ on the eve of a holiday
 		):
 			patcher = patch.object(target, name, value)
 			patcher.start()
@@ -1227,6 +1272,26 @@ class TestChatMakesDPRs(IntegrationTestCase):
 		self.assertEqual((first["created"], again["created"], again["name"]), (True, False, first["name"]))
 		self.assertEqual(frappe.db.get_value("Project Sites", first["name"], "project"), self.project)
 		self.assertIn(first["name"], [s["name"] for s in conversation._lists(report).sites.values()])
+
+	def test_present_people_are_the_employees_of_the_draft(self):
+		names = frappe.get_all("Employee", filters={"status": "Active"}, pluck="name", limit=3)
+		worker = lambda e, status="Present", **more: {"employee": e, "employee_name": e, "status": status, "shift": "Day", **more}  # noqa: E731
+		report, _text = self._send(_draft(work=[self._work_here(quantity=20)], present_count=2, site_in="07:00", site_out="17:00", nobody_absent=True))
+		report.set("workers", [worker(names[0], extra_hours=2), worker(names[1]), worker(names[2], "Absent")])
+		approvals.sync_drafts(report)
+		dpr = frappe.get_doc("Daily Progress Record", report.work_items[0].dpr)
+		self.assertEqual([(e.employee, e.hours) for e in dpr.employees], [(names[0], 10), (names[1], 8)])
+		self.assertEqual([e.employee for e in dpr.absent_employees], [names[2]])
+		self.assertTrue(all(e.employee_name for e in dpr.employees))
+
+	def test_hours_are_shared_between_the_dprs_of_a_day(self):
+		line = lambda workers="", qty=5: frappe._dict(qty=qty, workers=workers)  # noqa: E731
+		people = [frappe._dict(employee=e, status="Present", extra_hours=x) for e, x in (("A", 0), ("B", 2))]
+		report = frappe._dict(workers=people, work_items=[line(), line("B"), line(qty=0)])
+		self.assertEqual(approvals.dpr_employees(report, report.work_items[0]), [{"employee": "A", "hours": 8}, {"employee": "B", "hours": 5}])
+		self.assertEqual(approvals.dpr_employees(report, report.work_items[1]), [{"employee": "B", "hours": 5}])
+		people[1].status = "Absent"  # corrected by the attendance approver
+		self.assertEqual([e["employee"] for e in approvals.dpr_employees(report, line("B\nC"))], ["C"])
 
 	def test_a_day_without_a_quantity_keeps_the_reason(self):
 		draft = _draft(work=[self._work_here(no_quantity_reason="rain")], present_count=4, site_in="07:00", site_out="17:00")

@@ -389,7 +389,8 @@ class TestDPRBot(DPRBotTestCase):
 		report = self._ask()
 		self._tick("21:05")
 		summary = frappe.get_doc(engine.SUMMARY, str(DAY))
-		self.assertEqual(summary.missing, frappe.db.count(engine.REPORT, {"report_date": DAY, "status": ["!=", "Submitted"], "project": ["in", [self.project, self.idle_project]]}))
+		# Real sites may have a report for today as well
+		self.assertEqual(summary.missing, frappe.db.count(engine.REPORT, {"report_date": DAY, "status": ["!=", "Submitted"]}))
 		self.assertIn(self.ceo, summary.recipients)
 		dms = self._ceo_messages()
 		self.assertEqual(len(dms), 1)
