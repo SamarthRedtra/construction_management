@@ -236,6 +236,7 @@ doc_events = {
 	"Purchase Invoice": {
 		"before_validate": "construction_management.overrides.purchase_invoice.before_validate",
 		"validate": "construction_management.overrides.purchase_invoice.validate",
+		"before_submit": "construction_management.api.receipt_billing_check.before_submit",
 		"before_cancel": "construction_management.overrides.purchase_invoice.before_cancel",
 		"on_submit": "construction_management.overrides.purchase_invoice.on_submit",
 		"on_cancel": "construction_management.overrides.purchase_invoice.on_cancel"

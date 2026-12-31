@@ -62,6 +62,21 @@
 		}
 	}
 
+	// The server stops it too (construction_management/api/receipt_billing_check.py)
+	async function over_billed(frm) {
+		const items = (frm.doc.items || [])
+			.filter((row) => row.pr_detail)
+			.map(({ pr_detail, qty }) => ({ pr_detail, qty }));
+		if (cint(frm.doc.is_return) || !items.length) return false;
+		const r = await frappe.call({
+			method: "construction_management.api.receipt_billing_check.check",
+			args: { items, name: frm.doc.name },
+		});
+		if (!r.message) return false;
+		frappe.msgprint({ title: __("GRN already invoiced"), indicator: "red", message: r.message });
+		return true;
+	}
+
 	function ask_to_submit(frm, rows) {
 		return new Promise((resolve) => {
 			let accepted = false;
@@ -86,6 +101,11 @@
 		[FIELD]: (frm) => check(frm, true),
 		supplier: (frm) => check(frm, true),
 		before_submit: async (frm) => {
+			// Not possible at all: say so before asking "Submit anyway"
+			if (await over_billed(frm)) {
+				frappe.validated = false;
+				return;
+			}
 			const rows = await find_duplicates(frm);
 			if (rows.length && !(await ask_to_submit(frm, rows))) frappe.validated = false;
 		},
